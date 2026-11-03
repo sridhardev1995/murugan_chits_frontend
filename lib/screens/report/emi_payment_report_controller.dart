@@ -29,15 +29,13 @@ class EmiPaymentReportController extends GetxController {
   // PAYMENT REPORT LIST
   // ============================================================
 
-  final RxList<Map<String, dynamic>> payments =
-      <Map<String, dynamic>>[].obs;
+  final RxList<Map<String, dynamic>> payments = <Map<String, dynamic>>[].obs;
 
   // ============================================================
   // CUSTOMER LIST
   // ============================================================
 
-  final RxList<CustomerModel> customers =
-      <CustomerModel>[].obs;
+  final RxList<CustomerModel> customers = <CustomerModel>[].obs;
 
   final RxBool customersLoading = false.obs;
 
@@ -45,8 +43,7 @@ class EmiPaymentReportController extends GetxController {
   // SCHEME LIST
   // ============================================================
 
-  final RxList<EmiSchemeModel> schemes =
-      <EmiSchemeModel>[].obs;
+  final RxList<EmiSchemeModel> schemes = <EmiSchemeModel>[].obs;
 
   final RxBool schemesLoading = false.obs;
 
@@ -118,9 +115,7 @@ class EmiPaymentReportController extends GetxController {
   void onInit() {
     super.onInit();
 
-    final today = _formatDate(
-      DateTime.now(),
-    );
+    final today = _formatDate(DateTime.now());
 
     fromDate.value = today;
 
@@ -135,10 +130,7 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   Future<void> _initialize() async {
-    await Future.wait([
-      loadCustomers(),
-      loadSchemes(),
-    ]);
+    await Future.wait([loadCustomers(), loadSchemes()]);
 
     await loadReport();
   }
@@ -151,23 +143,18 @@ class EmiPaymentReportController extends GetxController {
     try {
       customersLoading.value = true;
 
-      _log(
-        '🔵 [EMI REPORT] Loading customers...',
-      );
+      _log('🔵 [EMI REPORT] Loading customers...');
 
-      final result =
-          await customerRepository.getCustomers(
+      final result = await customerRepository.getCustomers(
         page: 1,
         limit: 100,
         search: '',
         status: 'Active',
       );
 
-      final rawCustomers =
-          result['customers'];
+      final rawCustomers = result['customers'];
 
-      final List<CustomerModel> loadedCustomers =
-          <CustomerModel>[];
+      final List<CustomerModel> loadedCustomers = <CustomerModel>[];
 
       if (rawCustomers is List) {
         for (final item in rawCustomers) {
@@ -177,9 +164,7 @@ class EmiPaymentReportController extends GetxController {
         }
       }
 
-      customers.assignAll(
-        loadedCustomers,
-      );
+      customers.assignAll(loadedCustomers);
 
       _log(
         '🟢 [EMI REPORT] '
@@ -209,23 +194,18 @@ class EmiPaymentReportController extends GetxController {
     try {
       schemesLoading.value = true;
 
-      _log(
-        '🔵 [EMI REPORT] Loading schemes...',
-      );
+      _log('🔵 [EMI REPORT] Loading schemes...');
 
-      final result =
-          await schemeRepository.getSchemes(
+      final result = await schemeRepository.getSchemes(
         page: 1,
         limit: 100,
         search: '',
         status: 'Active',
       );
 
-      final rawSchemes =
-          result['schemes'];
+      final rawSchemes = result['schemes'];
 
-      final List<EmiSchemeModel> loadedSchemes =
-          <EmiSchemeModel>[];
+      final List<EmiSchemeModel> loadedSchemes = <EmiSchemeModel>[];
 
       if (rawSchemes is List) {
         for (final item in rawSchemes) {
@@ -235,9 +215,7 @@ class EmiPaymentReportController extends GetxController {
         }
       }
 
-      schemes.assignAll(
-        loadedSchemes,
-      );
+      schemes.assignAll(loadedSchemes);
 
       _log(
         '🟢 [EMI REPORT] '
@@ -263,9 +241,7 @@ class EmiPaymentReportController extends GetxController {
   // LOAD PAYMENT REPORT
   // ============================================================
 
-  Future<void> loadReport({
-    bool refresh = true,
-  }) async {
+  Future<void> loadReport({bool refresh = true}) async {
     try {
       if (refresh) {
         loading.value = true;
@@ -287,87 +263,55 @@ class EmiPaymentReportController extends GetxController {
         'status=${status.value}',
       );
 
-      final result =
-          await repository.getPaymentReport(
+      final result = await repository.getPaymentReport(
         page: currentPage.value,
         limit: pageLimit,
         fromDate: fromDate.value,
         toDate: toDate.value,
-        customerId:
-            selectedCustomerId.value,
-        schemeId:
-            selectedSchemeId.value,
-        paymentMode:
-            paymentMode.value,
-        status:
-            status.value,
+        customerId: selectedCustomerId.value,
+        schemeId: selectedSchemeId.value,
+        paymentMode: paymentMode.value,
+        status: status.value,
       );
 
       // ========================================================
       // DATA
       // ========================================================
 
-      final rawData =
-          result['data'];
+      final rawData = result['data'];
 
-      final List<Map<String, dynamic>>
-          newItems =
-          <Map<String, dynamic>>[];
+      final List<Map<String, dynamic>> newItems = <Map<String, dynamic>>[];
 
       if (rawData is List) {
         for (final item in rawData) {
           if (item is Map) {
-            newItems.add(
-              Map<String, dynamic>.from(
-                item,
-              ),
-            );
+            newItems.add(Map<String, dynamic>.from(item));
           }
         }
       }
 
       if (refresh) {
-        payments.assignAll(
-          newItems,
-        );
+        payments.assignAll(newItems);
       } else {
-        payments.addAll(
-          newItems,
-        );
+        payments.addAll(newItems);
       }
 
       // ========================================================
       // SUMMARY
       // ========================================================
 
-      final summary =
-          result['summary'];
+      final summary = result['summary'];
 
       if (summary is Map) {
-        totalCollection.value =
-            _toDouble(
-          summary['totalCollection'],
-        );
+        totalCollection.value = _toDouble(summary['totalCollection']);
 
-        cashTotal.value =
-            _toDouble(
-          summary['cashTotal'],
-        );
+        cashTotal.value = _toDouble(summary['cashTotal']);
 
-        upiTotal.value =
-            _toDouble(
-          summary['upiTotal'],
-        );
+        upiTotal.value = _toDouble(summary['upiTotal']);
 
-        reversedTotal.value =
-            _toDouble(
-          summary['reversedTotal'],
-        );
+        reversedTotal.value = _toDouble(summary['reversedTotal']);
 
-        transactionCount.value =
-            _toInt(
-          summary['transactionCount'],
-        );
+        transactionCount.value = _toInt(summary['transactionCount']);
       } else {
         clearSummary();
       }
@@ -376,27 +320,16 @@ class EmiPaymentReportController extends GetxController {
       // PAGINATION
       // ========================================================
 
-      final pagination =
-          result['pagination'];
+      final pagination = result['pagination'];
 
       if (pagination is Map) {
-        totalRecords.value =
-            _toInt(
-          pagination['total'],
-        );
+        totalRecords.value = _toInt(pagination['total']);
 
-        totalPages.value =
-            _toInt(
-          pagination['totalPages'],
-        );
+        totalPages.value = _toInt(pagination['totalPages']);
 
-        currentPage.value =
-            _toInt(
-          pagination['page'],
-        );
+        currentPage.value = _toInt(pagination['page']);
       } else {
-        totalRecords.value =
-            payments.length;
+        totalRecords.value = payments.length;
 
         totalPages.value = 1;
       }
@@ -416,8 +349,7 @@ class EmiPaymentReportController extends GetxController {
       Get.snackbar(
         'Error',
         'Unable to load EMI payment report',
-        snackPosition:
-            SnackPosition.BOTTOM,
+        snackPosition: SnackPosition.BOTTOM,
       );
     } finally {
       loading.value = false;
@@ -431,21 +363,17 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   Future<void> loadMore() async {
-    if (loading.value ||
-        loadingMore.value) {
+    if (loading.value || loadingMore.value) {
       return;
     }
 
-    if (currentPage.value >=
-        totalPages.value) {
+    if (currentPage.value >= totalPages.value) {
       return;
     }
 
     currentPage.value++;
 
-    await loadReport(
-      refresh: false,
-    );
+    await loadReport(refresh: false);
   }
 
   // ============================================================
@@ -453,71 +381,51 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   Future<void> applyFilters() async {
-    await loadReport(
-      refresh: true,
-    );
+    await loadReport(refresh: true);
   }
 
   // ============================================================
   // DATE
   // ============================================================
 
-  void setFromDate(
-    DateTime date,
-  ) {
-    fromDate.value =
-        _formatDate(date);
+  void setFromDate(DateTime date) {
+    fromDate.value = _formatDate(date);
   }
 
-  void setToDate(
-    DateTime date,
-  ) {
-    toDate.value =
-        _formatDate(date);
+  void setToDate(DateTime date) {
+    toDate.value = _formatDate(date);
   }
 
   // ============================================================
   // CUSTOMER
   // ============================================================
 
-  void setCustomer(
-    String? id,
-  ) {
-    selectedCustomerId.value =
-        id ?? '';
+  void setCustomer(String? id) {
+    selectedCustomerId.value = id ?? '';
   }
 
   // ============================================================
   // SCHEME
   // ============================================================
 
-  void setScheme(
-    String? id,
-  ) {
-    selectedSchemeId.value =
-        id ?? '';
+  void setScheme(String? id) {
+    selectedSchemeId.value = id ?? '';
   }
 
   // ============================================================
   // PAYMENT MODE
   // ============================================================
 
-  void setPaymentMode(
-    String? mode,
-  ) {
-    paymentMode.value =
-        mode ?? '';
+  void setPaymentMode(String? mode) {
+    paymentMode.value = mode ?? '';
   }
 
   // ============================================================
   // STATUS
   // ============================================================
 
-  void setStatus(
-    String? newStatus,
-  ) {
-    status.value =
-        newStatus ?? '';
+  void setStatus(String? newStatus) {
+    status.value = newStatus ?? '';
   }
 
   // ============================================================
@@ -525,23 +433,17 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   CustomerModel? get selectedCustomer {
-    if (selectedCustomerId.value
-        .trim()
-        .isEmpty) {
+    if (selectedCustomerId.value.trim().isEmpty) {
       return null;
     }
 
-    final int? id =
-        int.tryParse(
-      selectedCustomerId.value,
-    );
+    final int? id = int.tryParse(selectedCustomerId.value);
 
     if (id == null) {
       return null;
     }
 
-    for (final customer
-        in customers) {
+    for (final customer in customers) {
       if (customer.id == id) {
         return customer;
       }
@@ -555,23 +457,17 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   EmiSchemeModel? get selectedScheme {
-    if (selectedSchemeId.value
-        .trim()
-        .isEmpty) {
+    if (selectedSchemeId.value.trim().isEmpty) {
       return null;
     }
 
-    final int? id =
-        int.tryParse(
-      selectedSchemeId.value,
-    );
+    final int? id = int.tryParse(selectedSchemeId.value);
 
     if (id == null) {
       return null;
     }
 
-    for (final scheme
-        in schemes) {
+    for (final scheme in schemes) {
       if (scheme.id == id) {
         return scheme;
       }
@@ -585,30 +481,21 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   Future<void> resetFilters() async {
-    final today =
-        _formatDate(
-      DateTime.now(),
-    );
+    final today = _formatDate(DateTime.now());
 
     fromDate.value = today;
 
     toDate.value = today;
 
-    selectedCustomerId.value =
-        '';
+    selectedCustomerId.value = '';
 
-    selectedSchemeId.value =
-        '';
+    selectedSchemeId.value = '';
 
-    paymentMode.value =
-        '';
+    paymentMode.value = '';
 
-    status.value =
-        'Active';
+    status.value = 'Active';
 
-    await loadReport(
-      refresh: true,
-    );
+    await loadReport(refresh: true);
   }
 
   // ============================================================
@@ -616,10 +503,7 @@ class EmiPaymentReportController extends GetxController {
   // ============================================================
 
   Future<void> refreshFilterData() async {
-    await Future.wait([
-      loadCustomers(),
-      loadSchemes(),
-    ]);
+    await Future.wait([loadCustomers(), loadSchemes()]);
   }
 
   // ============================================================
@@ -642,9 +526,7 @@ class EmiPaymentReportController extends GetxController {
   // HELPERS
   // ============================================================
 
-  double _toDouble(
-    dynamic value,
-  ) {
+  double _toDouble(dynamic value) {
     if (value == null) {
       return 0;
     }
@@ -653,15 +535,10 @@ class EmiPaymentReportController extends GetxController {
       return value.toDouble();
     }
 
-    return double.tryParse(
-          value.toString(),
-        ) ??
-        0;
+    return double.tryParse(value.toString()) ?? 0;
   }
 
-  int _toInt(
-    dynamic value,
-  ) {
+  int _toInt(dynamic value) {
     if (value == null) {
       return 0;
     }
@@ -670,56 +547,42 @@ class EmiPaymentReportController extends GetxController {
       return value.toInt();
     }
 
-    return int.tryParse(
-          value.toString(),
-        ) ??
-        0;
+    return int.tryParse(value.toString()) ?? 0;
   }
 
-  String _formatDate(
-    DateTime date,
-  ) {
-    final year =
-        date.year
-            .toString()
-            .padLeft(4, '0');
+  String _formatDate(DateTime date) {
+    final year = date.year.toString().padLeft(4, '0');
 
-    final month =
-        date.month
-            .toString()
-            .padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
 
-    final day =
-        date.day
-            .toString()
-            .padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
 
     return '$year-$month-$day';
   }
 
   void nextPage() {
-  if (loading.value || loadingMore.value) {
-    return;
+    if (loading.value || loadingMore.value) {
+      return;
+    }
+
+    if (currentPage.value >= totalPages.value) {
+      return;
+    }
+
+    currentPage.value++;
+    loadReport();
   }
 
-  if (currentPage.value >= totalPages.value) {
-    return;
+  void previousPage() {
+    if (loading.value || loadingMore.value) {
+      return;
+    }
+
+    if (currentPage.value <= 1) {
+      return;
+    }
+
+    currentPage.value--;
+    loadReport();
   }
-
-  currentPage.value++;
-  loadReport();
-}
-
-void previousPage() {
-  if (loading.value || loadingMore.value) {
-    return;
-  }
-
-  if (currentPage.value <= 1) {
-    return;
-  }
-
-  currentPage.value--;
-  loadReport();
-}
 }

@@ -15,7 +15,6 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7FB),
-
       appBar: AppBar(
         title: Text('Diwali Enrollments', style: AppTextStyle.heading),
         backgroundColor: const Color(0xFFF6F7FB),
@@ -30,21 +29,23 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
           ),
         ],
       ),
-
       floatingActionButton: FloatingActionButton(
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.black,
-        onPressed: () {
-          Get.to(() => const DiwaliEnrollmentFormView());
+        onPressed: () async {
+          await Get.to(() => const DiwaliEnrollmentFormView());
+
+          // Refresh after returning from the create form.
+          controller.refreshEnrollments();
         },
         child: const Icon(Icons.add, size: 28),
       ),
-
       body: SafeArea(
         child: Column(
           children: [
             _buildSearchBar(),
             _buildFilter(),
+            _buildLoadingBar(),
             Expanded(child: _buildList()),
           ],
         ),
@@ -73,6 +74,8 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
         ),
         child: TextField(
           controller: controller.searchController,
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) => controller.searchNow(),
           decoration: InputDecoration(
             hintText: 'Search customer name',
             hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
@@ -133,6 +136,22 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
   }
 
   // ============================================================
+  // LOADING BAR (search / filter / refresh while old results show)
+  // ============================================================
+
+  Widget _buildLoadingBar() {
+    return Obx(() {
+      final show =
+          controller.isLoading.value && controller.enrollments.isNotEmpty;
+
+      return SizedBox(
+        height: 2,
+        child: show ? const LinearProgressIndicator(minHeight: 2) : null,
+      );
+    });
+  }
+
+  // ============================================================
   // LIST
   // ============================================================
 
@@ -158,22 +177,11 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
         onRefresh: controller.refreshEnrollments,
         child: ListView.builder(
           controller: controller.scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 100),
-          itemCount: controller.enrollments.length + 1,
+          itemCount: controller.enrollments.length,
           itemBuilder: (context, index) {
-            if (index == controller.enrollments.length) {
-              return Obx(() {
-                if (!controller.isLoadingMore.value) {
-                  return const SizedBox.shrink();
-                }
-
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              });
-            }
-
             final enrollment = controller.enrollments[index];
 
             return _buildEnrollmentCard(enrollment);
@@ -188,22 +196,39 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
   // ============================================================
 
   Widget _buildEmptyState() {
+    final query = controller.activeSearch.value;
+
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.card_giftcard_outlined,
+            query.isNotEmpty
+                ? Icons.search_off_rounded
+                : Icons.card_giftcard_outlined,
             size: 64,
             color: Colors.grey.shade400,
           ),
           const SizedBox(height: 16),
           Text(
-            'No enrollments found',
+            query.isNotEmpty
+                ? 'No results for "$query"'
+                : 'No enrollments found',
+            textAlign: TextAlign.center,
             style: AppTextStyle.regularLarge.copyWith(
               color: Colors.grey.shade600,
             ),
           ),
+          if (query.isNotEmpty && controller.selectedStatus.value.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Filter: ${controller.selectedStatus.value}',
+                style: AppTextStyle.regularSmall.copyWith(
+                  color: Colors.grey.shade500,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -217,6 +242,7 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
     final isActive = enrollment.status == 'Active';
 
     return Container(
+      key: ValueKey(enrollment.id),
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -231,8 +257,14 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          Get.to(() => DiwaliEnrollmentDetailView(enrollmentId: enrollment.id));
+        onTap: () async {
+          await Get.to(
+            () => DiwaliEnrollmentDetailView(enrollmentId: enrollment.id),
+          );
+
+          // Detail screen may have changed chits, payments or deleted
+          // the enrollment, so reload and re-sort the list.
+          controller.refreshEnrollments();
         },
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -250,9 +282,7 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
                   ),
                 ),
               ),
-
               const SizedBox(width: 14),
-
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -261,9 +291,7 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
                       enrollment.customerName,
                       style: AppTextStyle.semiBoldLarge.copyWith(fontSize: 17),
                     ),
-
                     const SizedBox(height: 4),
-
                     Text(
                       enrollment.schemeName,
                       style: AppTextStyle.regular.copyWith(
@@ -272,9 +300,7 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
                         fontSize: 13,
                       ),
                     ),
-
                     const SizedBox(height: 3),
-
                     Text(
                       '${enrollment.currentChits} chits · '
                       '₹${enrollment.chitValue.toStringAsFixed(0)}/chit',
@@ -286,7 +312,6 @@ class DiwaliEnrollmentView extends GetView<DiwaliEnrollmentController> {
                   ],
                 ),
               ),
-
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,

@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -7,19 +6,92 @@ import 'package:sri_murugan_chits/models/emi_entroll/emi_installment_model.dart'
 import 'package:sri_murugan_chits/screens/master/emi_entroll/emi_enrollment_controller.dart';
 import 'package:sri_murugan_chits/services/repositary/emi_collections/emi_collection_repository.dart';
 
+/// One customer / enrollment with all its pending weeks.
+/// Totals and search text are computed once when the group is created
+/// (not on every build / every keystroke).
+class EmiGroup {
+  final String key;
+  final List<EmiInstallmentModel> items;
+  final List<EmiInstallmentModel> pendingItems;
+  final double totalBalance;
+
+  /// Lower-cased "name scheme phone" used for text search.
+  final String searchableText;
+
+  /// Phone number with digits only (no spaces, +, -) for number search.
+  final String phoneDigits;
+
+  EmiGroup({
+    required this.key,
+    required this.items,
+  })  : pendingItems = items.where((e) => e.balance > 0).toList(),
+        totalBalance = items
+            .where((e) => e.balance > 0)
+            .fold<double>(0, (sum, e) => sum + e.balance),
+        searchableText = _buildSearchText(items.first),
+        phoneDigits = _digitsOnly(items.first.customerPhone);
+
+  EmiInstallmentModel get first => items.first;
+
+  static String _digitsOnly(String? value) =>
+      (value ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+
+  static String _buildSearchText(EmiInstallmentModel item) {
+    return [
+      item.customerName ?? '',
+      item.schemeName ?? '',
+      item.customerPhone ?? '',
+    ].join(' ').toLowerCase();
+  }
+
+  static final RegExp _numberLike = RegExp(r'^[0-9+\-]+$');
+
+  /// Every token must match (name / scheme / phone).
+  /// "sri 9876" -> name contains "sri" AND phone contains "9876".
+  bool matches(List<String> tokens) {
+    for (final token in tokens) {
+      if (searchableText.contains(token)) continue;
+
+      if (_numberLike.hasMatch(token)) {
+        final digits = _digitsOnly(token);
+        if (digits.isNotEmpty && phoneDigits.contains(digits)) continue;
+      }
+
+      return false;
+    }
+    return true;
+  }
+}
+
 class EmiCollectionController extends GetxController {
-  final EmiCollectionRepository _repository =
-      EmiCollectionRepository();
+  final EmiCollectionRepository _repository = EmiCollectionRepository();
 
   // ============================================================
   // LISTS
   // ============================================================
 
-  final RxList<EmiInstallmentModel> todayDueList =
-      <EmiInstallmentModel>[].obs;
+  final RxList<EmiInstallmentModel> todayDueList = <EmiInstallmentModel>[].obs;
+  final RxList<EmiInstallmentModel> overdueList = <EmiInstallmentModel>[].obs;
 
-  final RxList<EmiInstallmentModel> overdueList =
-      <EmiInstallmentModel>[].obs;
+  // Cached groups (built once per fetch)
+  final RxList<EmiGroup> todayGroups = <EmiGroup>[].obs;
+  final RxList<EmiGroup> overdueGroups = <EmiGroup>[].obs;
+
+  // Groups whose "show all weeks" is expanded
+  final RxSet<String> expandedKeys = <String>{}.obs;
+
+  // ============================================================
+  // SEARCH
+  // ============================================================
+
+  /// Text field controller (lives here so the text survives rebuilds).
+  final TextEditingController searchController = TextEditingController();
+
+  /// Updates instantly on every keystroke (drives the clear "X" icon).
+  final RxString searchInput = ''.obs;
+
+  /// Debounced + trimmed + lower-cased query (drives the filtering).
+  final RxString searchQuery = ''.obs;
 
   // ============================================================
   // STATE
@@ -40,18 +112,66 @@ class EmiCollectionController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+
+    // Wait 250ms after the user stops typing, then filter.
+    // (Workers created in a controller are disposed automatically.)
+    debounce<String>(
+      searchInput,
+      (value) => searchQuery.value = value.trim().toLowerCase(),
+      time: const Duration(milliseconds: 250),
+    );
+
     loadCollections();
   }
 
+  @override
+  void onClose() {
+    searchController.dispose();
+    super.onClose();
+  }
+
   // ============================================================
-  // LOAD BOTH COLLECTION LISTS
+  // SEARCH ACTIONS
+  // ============================================================
+
+  void onSearchChanged(String value) {
+    searchInput.value = value;
+  }
+
+  void clearSearch() {
+    searchController.clear();
+    searchInput.value = '';
+    searchQuery.value = ''; // apply immediately, no debounce wait
+  }
+
+  bool get isSearching => searchQuery.value.isNotEmpty;
+
+  /// Groups of the current tab after applying the search query.
+  /// Read this inside an Obx - it observes tab, groups and query.
+  List<EmiGroup> get filteredGroups {
+    final groups = currentGroups;
+    final query = searchQuery.value;
+
+    if (query.isEmpty) return groups;
+
+    final tokens =
+        query.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+
+    return groups.where((g) => g.matches(tokens)).toList();
+  }
+
+  // ============================================================
+  // LOAD BOTH LISTS IN PARALLEL
   // ============================================================
 
   Future<void> loadCollections() async {
+    if (isLoading.value) return;
+
     isLoading.value = true;
     errorMessage.value = '';
 
     try {
+      // Both fetch methods catch their own errors, so Future.wait is safe.
       await Future.wait([
         fetchTodayDue(),
         fetchOverdue(),
@@ -72,11 +192,9 @@ class EmiCollectionController extends GetxController {
       final result = await _repository.getTodayDue();
 
       todayDueList.assignAll(result);
+      todayGroups.assignAll(_group(result));
     } catch (e, st) {
-      debugPrint(
-        '[EMI Today Due] ERROR: $e\n$st',
-      );
-
+      debugPrint('[EMI Today Due] ERROR: $e\n$st');
       errorMessage.value = 'Unable to load EMI today due';
     } finally {
       isTodayDueLoading.value = false;
@@ -94,14 +212,43 @@ class EmiCollectionController extends GetxController {
       final result = await _repository.getOverdue();
 
       overdueList.assignAll(result);
+      overdueGroups.assignAll(_group(result));
     } catch (e, st) {
-      debugPrint(
-        '[EMI Overdue] ERROR: $e\n$st',
-      );
-
+      debugPrint('[EMI Overdue] ERROR: $e\n$st');
       errorMessage.value = 'Unable to load EMI overdue';
     } finally {
       isOverdueLoading.value = false;
+    }
+  }
+
+  // ============================================================
+  // GROUPING (same enrollment, or same name + phone -> one group)
+  // ============================================================
+
+  List<EmiGroup> _group(List<EmiInstallmentModel> list) {
+    final map = <String, List<EmiInstallmentModel>>{};
+
+    for (final item in list) {
+      final key = item.enrollmentId != null
+          ? 'e${item.enrollmentId}'
+          : 'c${(item.customerName ?? '').trim()}|'
+              '${(item.customerPhone ?? '').trim()}';
+
+      map.putIfAbsent(key, () => <EmiInstallmentModel>[]).add(item);
+    }
+
+    return map.entries.map((entry) {
+      final items = entry.value
+        ..sort((a, b) => (a.weekNo ?? 0).compareTo(b.weekNo ?? 0));
+      return EmiGroup(key: entry.key, items: items);
+    }).toList();
+  }
+
+  void toggleGroup(String key) {
+    if (expandedKeys.contains(key)) {
+      expandedKeys.remove(key);
+    } else {
+      expandedKeys.add(key);
     }
   }
 
@@ -123,31 +270,27 @@ class EmiCollectionController extends GetxController {
   }
 
   // ============================================================
-  // CURRENT LIST
+  // CURRENT LIST / GROUPS
   // ============================================================
 
   List<EmiInstallmentModel> get currentList {
-    return selectedTab.value == 0
-        ? todayDueList
-        : overdueList;
+    return selectedTab.value == 0 ? todayDueList : overdueList;
+  }
+
+  List<EmiGroup> get currentGroups {
+    return selectedTab.value == 0 ? todayGroups : overdueGroups;
   }
 
   // ============================================================
-  // SUMMARY
+  // SUMMARY (always the full totals, not affected by search)
   // ============================================================
 
   double get todayDueAmount {
-    return todayDueList.fold<double>(
-      0,
-      (sum, item) => sum + item.balance,
-    );
+    return todayDueList.fold<double>(0, (sum, item) => sum + item.balance);
   }
 
   double get overdueAmount {
-    return overdueList.fold<double>(
-      0,
-      (sum, item) => sum + item.balance,
-    );
+    return overdueList.fold<double>(0, (sum, item) => sum + item.balance);
   }
 
   int get todayDueCount => todayDueList.length;
@@ -155,16 +298,25 @@ class EmiCollectionController extends GetxController {
   int get overdueCount => overdueList.length;
 
   double get totalPendingAmount {
-    return currentList.fold<double>(
-      0,
-      (sum, item) => sum + item.balance,
-    );
+    return currentList.fold<double>(0, (sum, item) => sum + item.balance);
   }
 
   bool get isCurrentTabLoading {
     return selectedTab.value == 0
         ? isTodayDueLoading.value
         : isOverdueLoading.value;
+  }
+
+  // ============================================================
+  // ENROLLMENT CONTROLLER
+  // ============================================================
+
+  EmiEnrollmentController _enrollmentController() {
+    if (Get.isRegistered<EmiEnrollmentController>()) {
+      return Get.find<EmiEnrollmentController>();
+    }
+
+    return Get.put(EmiEnrollmentController());
   }
 
   // ============================================================
@@ -177,38 +329,22 @@ class EmiCollectionController extends GetxController {
     if (isPaymentDialogLoading.value) return;
 
     if (installment.id == null) {
-      _showError(
-        'Invalid Installment',
-        'EMI installment ID is missing.',
-      );
+      _showError('Invalid Installment', 'EMI installment ID is missing.');
       return;
     }
 
     if (installment.balance <= 0) {
-      _showError(
-        'No Pending Balance',
-        'This installment is already paid.',
-      );
+      _showError('No Pending Balance', 'This installment is already paid.');
       return;
     }
 
-    if (!Get.isRegistered<EmiEnrollmentController>()) {
-      _showError(
-        'Controller Not Found',
-        'EmiEnrollmentController is not registered. Register it in your route binding before collecting payment.',
-      );
-      return;
-    }
-
-    final enrollmentController =
-        Get.find<EmiEnrollmentController>();
+    final enrollmentController = _enrollmentController();
 
     final amountController = TextEditingController(
       text: installment.balance.toStringAsFixed(2),
     );
 
     String paymentMode = 'Cash';
-    bool dialogOpened = false;
 
     try {
       isPaymentDialogLoading.value = true;
@@ -217,51 +353,33 @@ class EmiCollectionController extends GetxController {
         StatefulBuilder(
           builder: (context, setState) {
             return AlertDialog(
-              title: Text(
-                'Collect Week ${installment.weekNo ?? '-'}',
-              ),
+              title: Text('Collect Week ${installment.weekNo ?? '-'}'),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Customer: ${_customerName(installment)}',
-                    ),
-
+                    Text('Customer: ${_customerName(installment)}'),
                     const SizedBox(height: 16),
-
                     _paymentInfo(
                       'EMI Amount',
                       (installment.amount ?? 0).toDouble(),
                     ),
-
                     _paymentInfo(
                       'Already Paid',
                       (installment.paidAmount ?? 0).toDouble(),
                     ),
-
-                    _paymentInfo(
-                      'Pending Balance',
-                      installment.balance,
-                    ),
-
+                    _paymentInfo('Pending Balance', installment.balance),
                     const SizedBox(height: 18),
-
                     const Text(
                       'Collection Amount',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: TextStyle(fontWeight: FontWeight.w600),
                     ),
-
                     const SizedBox(height: 8),
-
                     TextField(
                       controller: amountController,
                       autofocus: true,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(
+                      keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
                       decoration: const InputDecoration(
@@ -270,16 +388,11 @@ class EmiCollectionController extends GetxController {
                         border: OutlineInputBorder(),
                       ),
                     ),
-
                     const SizedBox(height: 16),
-
                     const Text(
                       'Payment Mode',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: TextStyle(fontWeight: FontWeight.w600),
                     ),
-
                     RadioListTile<String>(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Cash'),
@@ -287,13 +400,9 @@ class EmiCollectionController extends GetxController {
                       groupValue: paymentMode,
                       onChanged: (value) {
                         if (value == null) return;
-
-                        setState(() {
-                          paymentMode = value;
-                        });
+                        setState(() => paymentMode = value);
                       },
                     ),
-
                     RadioListTile<String>(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('UPI'),
@@ -301,10 +410,7 @@ class EmiCollectionController extends GetxController {
                       groupValue: paymentMode,
                       onChanged: (value) {
                         if (value == null) return;
-
-                        setState(() {
-                          paymentMode = value;
-                        });
+                        setState(() => paymentMode = value);
                       },
                     ),
                   ],
@@ -312,21 +418,16 @@ class EmiCollectionController extends GetxController {
               ),
               actions: [
                 TextButton(
-                  onPressed: () {
-                    Get.back(result: false);
-                  },
+                  onPressed: () => Get.back(result: false),
                   child: const Text('Cancel'),
                 ),
-
                 ElevatedButton(
                   onPressed: () {
                     final amount = double.tryParse(
                       amountController.text.trim(),
                     );
 
-                    if (amount == null ||
-                        !amount.isFinite ||
-                        amount <= 0) {
+                    if (amount == null || !amount.isFinite || amount <= 0) {
                       _showError(
                         'Invalid Amount',
                         'Enter a valid payment amount.',
@@ -353,13 +454,9 @@ class EmiCollectionController extends GetxController {
         barrierDismissible: false,
       );
 
-      dialogOpened = true;
-
       if (confirmed != true) return;
 
-      final amount = double.tryParse(
-        amountController.text.trim(),
-      );
+      final amount = double.tryParse(amountController.text.trim());
 
       if (amount == null ||
           !amount.isFinite ||
@@ -372,22 +469,9 @@ class EmiCollectionController extends GetxController {
         return;
       }
 
-      // Full payment or partial payment.
-      final status = amount >= installment.balance - 0.001
-          ? 'Paid'
-          : 'Partial';
+      final status = amount >= installment.balance - 0.001 ? 'Paid' : 'Partial';
 
-      debugPrint(
-        '[EMI Collection] '
-        'installmentId=${installment.id}, '
-        'amount=$amount, '
-        'mode=$paymentMode, '
-        'status=$status',
-      );
-
-      // Use existing payment API and receipt logic.
-      final success =
-          await enrollmentController.collectInstallment(
+      final success = await enrollmentController.collectInstallment(
         installment: installment,
         amount: amount,
         status: status,
@@ -395,29 +479,23 @@ class EmiCollectionController extends GetxController {
       );
 
       if (success) {
-        // Reload both tabs so the latest balance/status appears.
+        // Screen keeps showing the old list while this runs in background.
+        // The search text stays as-is and the filter re-applies automatically.
         await refreshCollections();
-
-        debugPrint(
-          '[EMI Collection] Payment completed and lists refreshed.',
-        );
       }
     } catch (e, st) {
-      debugPrint(
-        '[EMI Collection] ERROR: $e\n$st',
-      );
+      debugPrint('[EMI Collection] ERROR: $e\n$st');
 
       _showError(
         'Payment Failed',
         'Unable to process payment. Please check the logs.',
       );
     } finally {
-      if (!dialogOpened) {
-        // No action needed; this flag only tracks dialog completion.
-      }
-
-      amountController.dispose();
       isPaymentDialogLoading.value = false;
+
+      Future.delayed(const Duration(milliseconds: 400), () {
+        amountController.dispose();
+      });
     }
   }
 
@@ -425,23 +503,16 @@ class EmiCollectionController extends GetxController {
   // PAYMENT INFO
   // ============================================================
 
-  Widget _paymentInfo(
-    String label,
-    double amount,
-  ) {
+  Widget _paymentInfo(String label, double amount) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         children: [
-          Expanded(
-            child: Text(label),
-          ),
+          Expanded(child: Text(label)),
           const SizedBox(width: 12),
           Text(
             '₹${amount.toStringAsFixed(2)}',
-            style: const TextStyle(
-              fontWeight: FontWeight.w600,
-            ),
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -452,15 +523,9 @@ class EmiCollectionController extends GetxController {
   // CUSTOMER NAME
   // ============================================================
 
-  String _customerName(
-    EmiInstallmentModel installment,
-  ) {
+  String _customerName(EmiInstallmentModel installment) {
     final name = installment.customerName?.trim();
-
-    if (name == null || name.isEmpty) {
-      return 'Customer';
-    }
-
+    if (name == null || name.isEmpty) return 'Customer';
     return name;
   }
 
@@ -468,10 +533,7 @@ class EmiCollectionController extends GetxController {
   // ERROR MESSAGE
   // ============================================================
 
-  void _showError(
-    String title,
-    String message,
-  ) {
+  void _showError(String title, String message) {
     Get.snackbar(
       title,
       message,

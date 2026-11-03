@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-
 import 'package:sri_murugan_chits/models/dues/dues_model.dart';
 import 'package:sri_murugan_chits/screens/dues/dues_controller.dart';
 import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
@@ -105,7 +104,13 @@ class DuesScreen extends GetView<DuesController> {
 
               _buildSearch(),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+
+_buildSchemeFilter(),
+
+const SizedBox(height: 16),
+
+
 
               _buildTabs(),
 
@@ -234,6 +239,50 @@ class DuesScreen extends GetView<DuesController> {
       ),
     );
   }
+
+  // ============================================================
+// SCHEME FILTER DROPDOWN
+// ============================================================
+
+Widget _buildSchemeFilter() {
+  return Obx(() {
+    final schemes = controller.schemeOptions;
+    final selected = schemes.contains(
+      controller.selectedScheme.value,
+    )
+        ? controller.selectedScheme.value
+        : 'All Schemes';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _borderGrey),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: selected,
+          isExpanded: true,
+          icon: const Icon(Icons.keyboard_arrow_down_rounded),
+          hint: const Text('Select Scheme'),
+          items: schemes.map((scheme) {
+            return DropdownMenuItem<String>(
+              value: scheme,
+              child: Text(
+                scheme,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.regular,
+              ),
+            );
+          }).toList(),
+          onChanged: controller.changeScheme,
+        ),
+      ),
+    );
+  });
+}
 
   // ============================================================
   // SEARCH
@@ -821,7 +870,7 @@ class DuesScreen extends GetView<DuesController> {
     if (item.isOverdue) {
       message =
           '''
-🙏 Sri Murugan Chits
+🙏 Sri Murugan Chit
 
 Dear ${item.customerName},
 
@@ -842,12 +891,12 @@ Kindly make the pending payment at your earliest convenience to keep your accoun
 Thank you for your cooperation.
 
 Regards,
-Sri Murugan Chits
+Sri Murugan Chit
 ''';
     } else {
       message =
           '''
-🙏 Sri Murugan Chits
+🙏 Sri Murugan Chit
 
 Dear ${item.customerName},
 
@@ -866,7 +915,7 @@ Kindly make the payment today.
 Thank you for your cooperation.
 
 Regards,
-Sri Murugan Chits
+Sri Murugan Chit
 ''';
     }
 

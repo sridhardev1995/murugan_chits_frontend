@@ -39,9 +39,12 @@ class DashboardController extends GetxController {
     ),
   ];
 
-  void changeIndex(int index) {
-    selectedIndex.value = index;
-  }
+final RxSet<int> visited = <int>{0}.obs;
+
+void changeIndex(int index) {
+  selectedIndex.value = index;
+  visited.add(index);
+}
 
   @override
   void onInit() {

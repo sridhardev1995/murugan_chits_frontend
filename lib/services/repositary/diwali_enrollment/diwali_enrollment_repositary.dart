@@ -117,6 +117,79 @@ class DiwaliEnrollmentRepository {
     }
   }
 
+
+  
+Future<Map<String, dynamic>> updateEnrollmentChits({
+  required int enrollmentId,
+  required int chits,
+}) async {
+  try {
+    final response = await _api.patch(
+      ApiConstants.diwaliEnrollmentUpdate(enrollmentId),
+      data: {'chits': chits},
+    );
+
+    final body = Map<String, dynamic>.from(response.data as Map);
+
+    if (body['success'] != true) {
+      throw Exception(
+        body['message']?.toString() ?? 'Unable to update chits',
+      );
+    }
+
+    final data = body['data'] is Map
+        ? Map<String, dynamic>.from(body['data'] as Map)
+        : <String, dynamic>{};
+
+    return {
+      'enrollmentId': data['enrollmentId'] ?? enrollmentId,
+      'oldChits': data['oldChits'],
+      'newChits': data['newChits'] ?? chits,
+      'weeklyAmount': data['weeklyAmount'],
+      'totalPayable': data['totalPayable'],
+      'maturityReturn': data['maturityReturn'],
+      'message': body['message']?.toString() ?? 'Chits updated',
+    };
+  } on DioException catch (e) {
+    final data = e.response?.data;
+
+    final message = data is Map
+        ? data['message']?.toString()
+        : null;
+
+    throw Exception(
+      message ?? e.message ?? 'Unable to update enrollment chits',
+    );
+  }
+}
+
+
+  // ============================================================
+  // DELETE ENROLLMENT
+  // DELETE /api/diwali-enrollments/:id
+  // ============================================================
+
+  Future<String> deleteEnrollment(int enrollmentId) async {
+    try {
+      final response = await _api.delete(
+        ApiConstants.diwaliEnrollmentById(enrollmentId),
+      );
+
+      final body = _asMap(response.data);
+
+      if (body['success'] == false) {
+        throw Exception(
+          body['message']?.toString() ?? 'Unable to delete enrollment',
+        );
+      }
+
+      return body['message']?.toString() ?? 'Enrollment deleted';
+    } on DioException catch (e) {
+      throw Exception(_extractError(e));
+    }
+  }
+
+
   // ============================================================
   // GET ENROLLMENT DETAIL
   // GET /api/diwali-enrollments/:id

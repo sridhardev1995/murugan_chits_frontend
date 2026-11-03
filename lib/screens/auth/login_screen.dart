@@ -5,21 +5,64 @@ import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
 import 'package:sri_murugan_chits/utils/global/app_text_style.dart';
 
 /// Brand colors taken from the logo.
-/// Better: move these two into AppColors (see note in chat).
 class _Brand {
   static const Color navy = Color(0xFF0A2A5C);
   static const Color gold = Color(0xFFC9971C);
   static const Color goldDark = Color(0xFFA67508);
 }
 
-class LoginScreen extends GetView<AuthController> {
-  LoginScreen({super.key});
+const String _logoAsset = 'assets/images/logo.png';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final AuthController controller = Get.find<AuthController>();
 
   // Remove the default text before release
   final _usernameController = TextEditingController(text: 'admin');
   final _passwordController = TextEditingController(text: 'admin123');
 
+  bool _logoPrecached = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+
+    // Decode the logo once, at the size we actually draw it.
+    if (!_logoPrecached) {
+      _logoPrecached = true;
+      precacheImage(
+        ResizeImage(
+          const AssetImage(_logoAsset),
+          width: (_logoWidth(context) * MediaQuery.of(context).devicePixelRatio)
+              .round(),
+        ),
+        context,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  double _logoWidth(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    return width * 0.7 > 300 ? 300 : width * 0.7;
+  }
+
   void _submit() {
+    // Close keyboard first so it doesn't animate during navigation.
+    FocusManager.instance.primaryFocus?.unfocus();
+
     controller.login(
       _usernameController.text.trim(),
       _passwordController.text.trim(),
@@ -52,7 +95,9 @@ class LoginScreen extends GetView<AuthController> {
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
+    final logoWidth = _logoWidth(context);
+    final cacheWidth =
+        (logoWidth * MediaQuery.of(context).devicePixelRatio).round();
 
     return Scaffold(
       backgroundColor: AppColors.white,
@@ -62,15 +107,14 @@ class LoginScreen extends GetView<AuthController> {
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
             child: Column(
               children: [
-                // Logo (no circle, no background, no shadow)
                 Image.asset(
-                  'assets/images/logo.png',
-                  width: width * 0.7 > 300 ? 300 : width * 0.7,
+                  _logoAsset,
+                  width: logoWidth,
+                  cacheWidth: cacheWidth,
                   fit: BoxFit.contain,
                 ),
                 const SizedBox(height: 16),
 
-                // Gold divider accent
                 Container(
                   width: 60,
                   height: 3,
@@ -81,7 +125,6 @@ class LoginScreen extends GetView<AuthController> {
                 ),
                 const SizedBox(height: 18),
 
-                // Title
                 Text(
                   'Welcome Back',
                   textAlign: TextAlign.center,
@@ -119,7 +162,7 @@ class LoginScreen extends GetView<AuthController> {
                 ),
                 const SizedBox(height: 18),
 
-                // Password (only this part needs Obx)
+                // Password
                 Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
@@ -187,7 +230,6 @@ class LoginScreen extends GetView<AuthController> {
                 ),
                 const SizedBox(height: 12),
 
-                // Change password / Forgot password
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -213,7 +255,6 @@ class LoginScreen extends GetView<AuthController> {
                 ),
                 const SizedBox(height: 40),
 
-                // Footer
                 Text(
                   'Developed by Starwick Infotech',
                   style: AppTextStyle.semiBold.copyWith(

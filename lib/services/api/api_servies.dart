@@ -12,9 +12,9 @@ class ApiService {
     dio = Dio(
       BaseOptions(
         baseUrl: ApiConstants.baseUrl,
-        connectTimeout: const Duration(seconds: 15),
-        receiveTimeout: const Duration(seconds: 15),
-        sendTimeout: const Duration(seconds: 15),
+        connectTimeout: const Duration(seconds: 30),
+        receiveTimeout: const Duration(seconds: 60),
+        sendTimeout: const Duration(seconds: 30),
         headers: {
           "Accept": "application/json",
           "Content-Type": "application/json",
@@ -27,7 +27,6 @@ class ApiService {
         // ========================================================
         // REQUEST
         // ========================================================
-
         onRequest: (options, handler) async {
           final token = await StorageService.getToken();
 
@@ -35,13 +34,10 @@ class ApiService {
           debugPrint("API REQUEST");
           debugPrint("METHOD : ${options.method}");
           debugPrint("URL    : ${options.uri}");
-          debugPrint(
-            "TOKEN EXISTS : ${token != null && token.isNotEmpty}",
-          );
+          debugPrint("TOKEN EXISTS : ${token != null && token.isNotEmpty}");
 
           if (token != null && token.isNotEmpty) {
-            options.headers["Authorization"] =
-                "Bearer $token";
+            options.headers["Authorization"] = "Bearer $token";
 
             debugPrint("AUTHORIZATION : Bearer <TOKEN>");
           } else {
@@ -57,26 +53,19 @@ class ApiService {
         // ========================================================
         // ERROR
         // ========================================================
-
         onError: (DioException error, handler) async {
           debugPrint("========================================");
           debugPrint("API ERROR");
           debugPrint("METHOD : ${error.requestOptions.method}");
           debugPrint("URL    : ${error.requestOptions.uri}");
-          debugPrint(
-            "STATUS : ${error.response?.statusCode}",
-          );
-          debugPrint(
-            "RESPONSE : ${error.response?.data}",
-          );
+          debugPrint("STATUS : ${error.response?.statusCode}");
+          debugPrint("RESPONSE : ${error.response?.data}");
           debugPrint("========================================");
 
           if (error.response?.statusCode == 401) {
             await StorageService.logout();
 
-            debugPrint(
-              "TOKEN CLEARED BECAUSE SERVER RETURNED 401",
-            );
+            debugPrint("TOKEN CLEARED BECAUSE SERVER RETURNED 401");
           }
 
           return handler.next(error);
@@ -93,10 +82,7 @@ class ApiService {
     String url, {
     Map<String, dynamic>? queryParameters,
   }) async {
-    return await dio.get(
-      url,
-      queryParameters: queryParameters,
-    );
+    return await dio.get(url, queryParameters: queryParameters);
   }
 
   // ============================================================
@@ -108,69 +94,42 @@ class ApiService {
     Map<String, dynamic>? data,
     Map<String, dynamic>? queryParameters,
   }) async {
-    return await dio.post(
-      url,
-      data: data,
-      queryParameters: queryParameters,
-    );
+    return await dio.post(url, data: data, queryParameters: queryParameters);
   }
 
   // ============================================================
   // PUT
   // ============================================================
 
-  Future<Response> put(
-    String url, {
-    Map<String, dynamic>? data,
-  }) async {
-    return await dio.put(
-      url,
-      data: data,
-    );
+  Future<Response> put(String url, {Map<String, dynamic>? data}) async {
+    return await dio.put(url, data: data);
   }
 
   // ============================================================
   // PATCH
   // ============================================================
 
-  Future<Response> patch(
-    String url, {
-    Map<String, dynamic>? data,
-  }) async {
-    return await dio.patch(
-      url,
-      data: data,
-    );
+  Future<Response> patch(String url, {Map<String, dynamic>? data}) async {
+    return await dio.patch(url, data: data);
   }
 
   // ============================================================
   // DELETE
   // ============================================================
 
-  Future<Response> delete(
-    String url, {
-    Map<String, dynamic>? data,
-  }) async {
-    return await dio.delete(
-      url,
-      data: data,
-    );
+  Future<Response> delete(String url, {Map<String, dynamic>? data}) async {
+    return await dio.delete(url, data: data);
   }
 
   // ============================================================
   // MULTIPART POST
   // ============================================================
 
-  Future<Response> postMultipart(
-    String url,
-    FormData formData,
-  ) async {
+  Future<Response> postMultipart(String url, FormData formData) async {
     return await dio.post(
       url,
       data: formData,
-      options: Options(
-        contentType: "multipart/form-data",
-      ),
+      options: Options(contentType: "multipart/form-data"),
     );
   }
 
@@ -178,16 +137,11 @@ class ApiService {
   // MULTIPART PUT
   // ============================================================
 
-  Future<Response> putMultipart(
-    String url,
-    FormData formData,
-  ) async {
+  Future<Response> putMultipart(String url, FormData formData) async {
     return await dio.put(
       url,
       data: formData,
-      options: Options(
-        contentType: "multipart/form-data",
-      ),
+      options: Options(contentType: "multipart/form-data"),
     );
   }
 }

@@ -12,14 +12,13 @@ class HomeController extends GetxController {
   // STATE
   // ============================================================
 
-  final Rxn<DashboardModel> dashboard =
-      Rxn<DashboardModel>();
+  final Rxn<DashboardModel> dashboard = Rxn<DashboardModel>();
 
-  final RxBool isLoading =
-      false.obs;
+  final RxBool isLoading = false.obs;
 
-  final RxString errorMessage =
-      ''.obs;
+  final RxString errorMessage = ''.obs;
+
+  bool _isFetching = false;
 
   // ============================================================
   // INIT
@@ -34,38 +33,26 @@ class HomeController extends GetxController {
 
   // ============================================================
   // INITIALIZE DASHBOARD
+  //
+  // Token is checked ONCE here (secure storage reads are slow).
   // ============================================================
 
   Future<void> _initializeDashboard() async {
     try {
       final token = await StorageService.getToken();
 
-      debugPrint(
-        '🔐 [Dashboard] Token exists: '
-        '${token != null && token.isNotEmpty}',
-      );
-
-      // ========================================================
-      // NO TOKEN
-      // ========================================================
-
       if (token == null || token.isEmpty) {
-        debugPrint(
-          '🟡 [Dashboard] No token. Dashboard API skipped.',
-        );
-
+        if (kDebugMode) {
+          debugPrint('🟡 [Dashboard] No token. Dashboard API skipped.');
+        }
         return;
       }
 
-      // ========================================================
-      // TOKEN EXISTS
-      // ========================================================
-
       await fetchDashboard();
     } catch (e) {
-      debugPrint(
-        '🔴 [Dashboard] Initialization error: $e',
-      );
+      if (kDebugMode) {
+        debugPrint('🔴 [Dashboard] Initialization error: $e');
+      }
     }
   }
 
@@ -76,63 +63,38 @@ class HomeController extends GetxController {
   Future<void> fetchDashboard({
     bool showLoader = true,
   }) async {
+    // Ignore duplicate calls while one is running.
+    if (_isFetching) return;
+
+    _isFetching = true;
+
     try {
-      // ========================================================
-      // TOKEN CHECK BEFORE API
-      // ========================================================
-
-      final token = await StorageService.getToken();
-
-      if (token == null || token.isEmpty) {
-        debugPrint(
-          '🟡 [Dashboard] Token missing. API call skipped.',
-        );
-
-        return;
-      }
-
-      // ========================================================
-      // LOADER
-      // ========================================================
-
-      if (showLoader) {
+      // Spinner only when there is nothing to show yet.
+      if (showLoader && dashboard.value == null) {
         isLoading.value = true;
       }
 
       errorMessage.value = '';
 
-      debugPrint(
-        '🔵 [Dashboard] Fetch started',
-      );
+      final sw = Stopwatch()..start();
 
-      // ========================================================
-      // API
-      // ========================================================
+      final result = await repository.getDashboardSummary();
 
-      final result =
-          await repository.getDashboardSummary();
+      if (kDebugMode) {
+        debugPrint('🟢 [Dashboard] api=${sw.elapsedMilliseconds}ms');
+      }
 
       dashboard.value = result;
-
-      debugPrint(
-        '🟢 [Dashboard] Fetch success',
-      );
     } catch (e) {
-      debugPrint(
-        '🔴 [Dashboard] Fetch error: $e',
-      );
+      if (kDebugMode) {
+        debugPrint('🔴 [Dashboard] Fetch error: $e');
+      }
 
-      errorMessage.value =
-          e.toString().replaceFirst(
-                'Exception: ',
-                '',
-              );
+      errorMessage.value = e.toString().replaceFirst('Exception: ', '');
 
-      // ========================================================
-      // SHOW ERROR ONLY IF WE ACTUALLY HAVE A TOKEN
-      // ========================================================
-
-      if (errorMessage.value.isNotEmpty) {
+      // Full error screen is shown when there is no data.
+      // If old data is on screen, just show a small snackbar.
+      if (dashboard.value != null && errorMessage.value.isNotEmpty) {
         Get.snackbar(
           'Dashboard',
           errorMessage.value,
@@ -141,65 +103,49 @@ class HomeController extends GetxController {
       }
     } finally {
       isLoading.value = false;
+      _isFetching = false;
     }
   }
 
   // ============================================================
-  // REFRESH
+  // REFRESH (pull-to-refresh / tab re-open)
   // ============================================================
 
   Future<void> refreshDashboard() async {
-    await fetchDashboard(
-      showLoader: false,
-    );
+    await fetchDashboard(showLoader: false);
   }
 
   // ============================================================
   // GETTERS
   // ============================================================
 
-  DashboardModel? get data =>
-      dashboard.value;
+  DashboardModel? get data => dashboard.value;
 
-  int get totalCustomers =>
-      data?.customers.total ?? 0;
+  int get totalCustomers => data?.customers.total ?? 0;
 
-  int get totalDiwaliChits =>
-      data?.diwali.totalChits ?? 0;
+  int get totalDiwaliChits => data?.diwali.totalChits ?? 0;
 
-  double get diwaliTotalAmount =>
-      data?.diwali.totalAmount ?? 0;
+  double get diwaliTotalAmount => data?.diwali.totalAmount ?? 0;
 
-  double get diwaliReceivedAmount =>
-      data?.diwali.receivedAmount ?? 0;
+  double get diwaliReceivedAmount => data?.diwali.receivedAmount ?? 0;
 
-  double get diwaliPendingAmount =>
-      data?.diwali.pendingAmount ?? 0;
+  double get diwaliPendingAmount => data?.diwali.pendingAmount ?? 0;
 
-  double get emiTotalAmount =>
-      data?.emi.totalAmount ?? 0;
+  double get emiTotalAmount => data?.emi.totalAmount ?? 0;
 
-  double get emiCollectedAmount =>
-      data?.emi.collectedAmount ?? 0;
+  double get emiCollectedAmount => data?.emi.collectedAmount ?? 0;
 
-  double get emiPendingCollection =>
-      data?.emi.pendingCollection ?? 0;
+  double get emiPendingCollection => data?.emi.pendingCollection ?? 0;
 
-  double get todayDiwaliCollection =>
-      data?.today.diwaliCollection ?? 0;
+  double get todayDiwaliCollection => data?.today.diwaliCollection ?? 0;
 
-  double get todayEmiCollection =>
-      data?.today.emiCollection ?? 0;
+  double get todayEmiCollection => data?.today.emiCollection ?? 0;
 
-  double get todayTotalCollection =>
-      data?.today.totalCollection ?? 0;
+  double get todayTotalCollection => data?.today.totalCollection ?? 0;
 
-  double get todayDue =>
-      data?.due.todayDue ?? 0;
+  double get todayDue => data?.due.todayDue ?? 0;
 
-  double get overdueAmount =>
-      data?.due.overdueAmount ?? 0;
+  double get overdueAmount => data?.due.overdueAmount ?? 0;
 
-  int get pendingCustomers =>
-      data?.due.pendingCustomers ?? 0;
+  int get pendingCustomers => data?.due.pendingCustomers ?? 0;
 }

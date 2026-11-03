@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-
 import 'package:sri_murugan_chits/models/emi_entroll/emi_enrollment_model.dart';
 import 'package:sri_murugan_chits/models/emi_entroll/emi_installment_model.dart';
 import 'package:sri_murugan_chits/models/emi_entroll/emi_payment_model.dart';
@@ -10,6 +9,7 @@ import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
 import 'package:sri_murugan_chits/utils/colors/app_gradients.dart';
 import 'package:sri_murugan_chits/utils/global/app_text_style.dart';
 import 'package:sri_murugan_chits/utils/global/payment_receipt_widget.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 // ================================================================
 // SHARED HELPERS
@@ -97,10 +97,22 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
                     _infoRow('Customer Name', enrollment.customerName ?? '-'),
                     _infoRow('Phone', enrollment.customerPhone ?? '-'),
                     _infoRow('Customer ID', '${enrollment.customerId ?? '-'}'),
+                    _infoRow('Enrollment ID', '${enrollment.id ?? '-'}'),
                     _infoRow(
-                      'Enrollment ID',
-                      '${enrollment.id ?? '-'}',
+                      'Nominee',
+                      (enrollment.nomineeName?.trim().isNotEmpty ?? false)
+                          ? enrollment.nomineeName!
+                          : '-',
                       isLast: true,
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _showNomineeDialog(enrollment),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        label: const Text('Edit Nominee'),
+                      ),
                     ),
                   ],
                 ),
@@ -135,6 +147,24 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
   }
 
   // ==============================================================
+  // NOMINEE DIALOG
+  // ==============================================================
+
+  Future<void> _showNomineeDialog(EnrollmentModel enrollment) async {
+    final result = await Get.dialog<String>(
+      _NomineeDialog(initialName: enrollment.nomineeName ?? ''),
+    );
+
+    // null => cancel
+    if (result == null || enrollment.id == null) return;
+
+    await controller.updateNominee(
+      enrollmentId: enrollment.id!,
+      nomineeName: result,
+    );
+  }
+
+  // ==============================================================
   // CUSTOMER CARD
   // ==============================================================
 
@@ -154,7 +184,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
               color: Colors.white.withOpacity(0.20),
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.person, color: Colors.white, size: 30),
+            child: const Icon(Icons.person, color:AppColors.black, size: 30),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -163,13 +193,13 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
               children: [
                 Text(
                   enrollment.customerName ?? 'Unknown Customer',
-                  style: AppTextStyle.heading.copyWith(color: Colors.white),
+                  style: AppTextStyle.heading.copyWith(color:AppColors.black),
                 ),
                 const SizedBox(height: 5),
                 Text(
                   enrollment.customerPhone ?? '',
                   style: AppTextStyle.regularSmall.copyWith(
-                    color: Colors.white70,
+                    color:AppColors.black,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -185,7 +215,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
                   child: Text(
                     enrollment.status ?? 'Unknown',
                     style: AppTextStyle.semiBoldSmall.copyWith(
-                      color: Colors.white,
+                      color:AppColors.black,
                     ),
                   ),
                 ),
@@ -614,7 +644,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
           ),
 
           // PAYMENT BUTTONS
-          if (balance > 0)
+          if (balance > 0) ...[
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Row(
@@ -641,8 +671,25 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
                   ),
                 ],
               ),
-            )
-          else
+            ),
+
+            // WHATSAPP REMINDER
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _showWhatsAppReminder(emi),
+                icon: const Icon(Icons.chat_rounded, size: 18),
+                label: const Text('WhatsApp Reminder'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF168A45),
+                  side: BorderSide(
+                    color: const Color(0xFF168A45).withOpacity(0.55),
+                  ),
+                ),
+              ),
+            ),
+          ] else
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: SizedBox(
@@ -659,6 +706,192 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
         ],
       ),
     );
+  }
+
+  // ==============================================================
+  // WHATSAPP REMINDER
+  //
+  // 3 message types:
+  //   - Overdue   (due date < today)
+  //   - Due today (due date == today)
+  //   - Upcoming  (due date > today)
+  // ==============================================================
+
+  void _showWhatsAppReminder(EmiInstallmentModel emi) {
+    final enrollment = controller.selectedEnrollment.value;
+
+    final phone = _cleanPhoneNumber(enrollment?.customerPhone ?? '');
+
+    if (phone.isEmpty) {
+      Get.snackbar(
+        'WhatsApp Reminder',
+        'Customer mobile number not available.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return;
+    }
+
+    final customerName = (enrollment?.customerName?.trim().isNotEmpty ?? false)
+        ? enrollment!.customerName!.trim()
+        : 'Customer';
+
+    final schemeName = (enrollment?.schemeName?.trim().isNotEmpty ?? false)
+        ? enrollment!.schemeName!.trim()
+        : 'EMI';
+
+    final weekText = emi.weekNo != null ? 'EMI Week ${emi.weekNo}' : 'EMI';
+    final dueDateText = _formatDate(emi.dueDate);
+    final balance = emi.balance;
+
+    // Days overdue (positive = overdue, 0 = today, negative = upcoming)
+    int diffDays = 0;
+
+    try {
+      if (emi.dueDate != null && emi.dueDate!.isNotEmpty) {
+        final due = DateTime.parse(emi.dueDate!);
+        final now = DateTime.now();
+
+        diffDays = DateTime(now.year, now.month, now.day)
+            .difference(DateTime(due.year, due.month, due.day))
+            .inDays;
+      }
+    } catch (_) {}
+
+    final String message;
+
+    if (diffDays > 0) {
+      // OVERDUE
+      message = '''🙏 Sri Murugan Chit
+
+Dear $customerName,
+
+This is a friendly reminder regarding your pending EMI payment.
+
+📌 Scheme: $schemeName
+📅 Installment: $weekText
+📆 Due Date: $dueDateText
+
+💰 EMI Amount: ${_money(emi.amount)}
+💵 Amount Paid: ${_money(emi.paidAmount)}
+⚠️ Balance Due: ${_money(balance)}
+⏰ Overdue: $diffDays day${diffDays > 1 ? 's' : ''}
+
+Kindly make the pending payment at your earliest convenience.
+
+Thank you.
+Sri Murugan Chit''';
+    } else if (diffDays == 0) {
+      // DUE TODAY
+      message = '''🙏 Sri Murugan Chit
+
+Dear $customerName,
+
+This is a friendly reminder that your EMI payment is due today.
+
+📌 Scheme: $schemeName
+📅 Installment: $weekText
+📆 Due Date: $dueDateText
+
+💰 EMI Amount: ${_money(emi.amount)}
+💵 Amount Paid: ${_money(emi.paidAmount)}
+⚠️ Balance Due: ${_money(balance)}
+
+Kindly make the payment today.
+
+Thank you.
+Sri Murugan Chit''';
+    } else {
+      // UPCOMING
+      message = '''🙏 Sri Murugan Chit
+
+Dear $customerName,
+
+This is a friendly reminder about your upcoming EMI payment.
+
+📌 Scheme: $schemeName
+📅 Installment: $weekText
+📆 Due Date: $dueDateText
+
+💰 EMI Amount: ${_money(emi.amount)}
+💵 Amount Paid: ${_money(emi.paidAmount)}
+⚠️ Balance Due: ${_money(balance)}
+
+Kindly make the payment on or before the due date.
+
+Thank you.
+Sri Murugan Chit''';
+    }
+
+    Get.dialog(
+      AlertDialog(
+        backgroundColor: AppColors.white,
+        title: Text(
+          'WhatsApp Reminder',
+          style: AppTextStyle.semiBoldLarge,
+        ),
+        content: SingleChildScrollView(
+          child: Text(message, style: AppTextStyle.regular),
+        ),
+        actions: [
+          TextButton(
+            onPressed: Get.back,
+            child: Text('Cancel', style: AppTextStyle.semiBold),
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              Get.back();
+              await _openWhatsApp(phone: phone, message: message);
+            },
+            icon: const Icon(Icons.chat_rounded, size: 18),
+            label: Text('Open WhatsApp', style: AppTextStyle.semiBold),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF168A45),
+              foregroundColor: AppColors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openWhatsApp({
+    required String phone,
+    required String message,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://wa.me/$phone?text=${Uri.encodeComponent(message)}',
+      );
+
+      final opened = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!opened) {
+        Get.snackbar(
+          'WhatsApp',
+          'Unable to open WhatsApp.',
+          snackPosition: SnackPosition.BOTTOM,
+        );
+      }
+    } catch (e) {
+      Get.snackbar(
+        'WhatsApp',
+        'Unable to open WhatsApp.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    }
+  }
+
+  String _cleanPhoneNumber(String phone) {
+    final value = phone.trim().replaceAll(RegExp(r'[^0-9+]'), '');
+
+    if (value.startsWith('+91')) return value.substring(1);
+    if (value.startsWith('91') && value.length == 12) return value;
+    if (value.length == 10) return '91$value';
+
+    return value.replaceFirst('+', '');
   }
 
   // ==============================================================
@@ -827,6 +1060,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
     }
 
     return Container(
+      constraints: const BoxConstraints(maxWidth: 70),
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         color: bg,
@@ -834,6 +1068,9 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
       ),
       child: Text(
         text,
+        maxLines: 2,
+        textAlign: TextAlign.center,
+        overflow: TextOverflow.ellipsis,
         style: AppTextStyle.semiBoldSmall.copyWith(color: fg, fontSize: 10),
       ),
     );
@@ -841,13 +1078,6 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
 
   // ==============================================================
   // COLLECT PAYMENT + RECEIPT
-  //
-  // Dialog returns a result, API call happens after the dialog is
-  // gone, and on success the receipt is shown with a Share button.
-  //
-  // NOTE: controller.collectInstallment and
-  // controller.collectSplitPayment must return Future<bool>
-  // (true on success).
   // ==============================================================
 
   Future<void> _showCollectDialog(EmiInstallmentModel emi) async {
@@ -859,7 +1089,6 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
 
     // The controller saves the payment, reloads the server history and shows
     // the receipt using the receipt number returned by the backend.
-    // Do not create a second, temporary receipt number in this screen.
     final bool success;
 
     if (result.isSplit) {
@@ -1916,6 +2145,66 @@ class _ReversePaymentDialogState extends State<_ReversePaymentDialog> {
             Navigator.of(context).pop(_reasonController.text.trim());
           },
           child: const Text('Reverse'),
+        ),
+      ],
+    );
+  }
+}
+
+// ================================================================
+// NOMINEE DIALOG
+// ================================================================
+
+class _NomineeDialog extends StatefulWidget {
+  final String initialName;
+
+  const _NomineeDialog({required this.initialName});
+
+  @override
+  State<_NomineeDialog> createState() => _NomineeDialogState();
+}
+
+class _NomineeDialogState extends State<_NomineeDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Nominee Name', style: AppTextStyle.semiBoldLarge),
+      content: TextField(
+        controller: _controller,
+        maxLength: 150,
+        textCapitalization: TextCapitalization.words,
+        decoration: const InputDecoration(
+          labelText: 'Nominee Name',
+          hintText: 'Leave empty to remove nominee',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: AppColors.black,
+          ),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: const Text('Save'),
         ),
       ],
     );

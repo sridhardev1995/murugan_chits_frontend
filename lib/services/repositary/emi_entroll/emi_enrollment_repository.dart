@@ -63,44 +63,45 @@ class EnrollmentRepository {
   // ============================================================
 
   Future<EnrollmentModel> createEnrollment({
-    required int customerId,
-    required int schemeId,
-    required double requestedAmount,
-    String? commissionType,
-    double? commissionValue,
-    int? weeks,
-    String? startDate,
-  }) async {
-    final body = {
-      'customerId': customerId,
-      'schemeId': schemeId,
-      'requestedAmount': requestedAmount,
+  required int customerId,
+  required int schemeId,
+  required double requestedAmount,
+  required String nomineeName,
+  String? commissionType,
+  double? commissionValue,
+  int? weeks,
+  String? startDate,
+}) async {
+  final body = {
+    'customerId': customerId,
+    'schemeId': schemeId,
+    'requestedAmount': requestedAmount,
+    'nomineeName': nomineeName.trim(),
 
-      if (commissionType != null)
-        'commissionType': commissionType,
+    if (commissionType != null)
+      'commissionType': commissionType,
 
-      if (commissionValue != null)
-        'commissionValue': commissionValue,
+    if (commissionValue != null)
+      'commissionValue': commissionValue,
 
-      if (weeks != null)
-        'weeks': weeks,
+    if (weeks != null)
+      'weeks': weeks,
 
-      if (startDate != null)
-        'startDate': startDate,
-    };
+    if (startDate != null)
+      'startDate': startDate,
+  };
 
-    final response =
-        await apiService.post(
-      ApiConstants.enrollments,
-      data: body,
-    );
+  final response = await apiService.post(
+    ApiConstants.enrollments,
+    data: body,
+  );
 
-    return EnrollmentModel.fromJson(
-      Map<String, dynamic>.from(
-        response.data['data'],
-      ),
-    );
-  }
+  return EnrollmentModel.fromJson(
+    Map<String, dynamic>.from(
+      response.data['data'],
+    ),
+  );
+}
 
   // ============================================================
   // CHANGE ENROLLMENT STATUS
@@ -117,6 +118,19 @@ class EnrollmentRepository {
       },
     );
   }
+
+  Future<void> updateNominee({
+  required int id,
+  required String nomineeName,
+}) async {
+  await apiService.patch(
+    ApiConstants.enrollmentNominee(id),
+    data: {
+      // empty string anuppna backend nominee-ai clear pannum
+      'nomineeName': nomineeName.trim(),
+    },
+  );
+}
 
   // ============================================================
   // GET ENROLLMENT BY ID

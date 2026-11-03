@@ -3,8 +3,8 @@ class ApiConstants {
   // BASE
   // ============================================================
 
-  // static const String baseUrl = "https://habifix.in/api";
-  static const String baseUrl = "http://192.168.1.27:5000/api";
+  static const String baseUrl = "https://habifix.in/api";
+  // static const String baseUrl = "http://192.168.1.27:5000/api";
 
   // ============================================================
   // AUTH
@@ -55,6 +55,12 @@ class ApiConstants {
     return "/diwali-enrollments/$id";
   }
 
+  // Update entire enrollment chits
+  // PATCH /api/diwali-enrollments/:id
+
+  static String diwaliEnrollmentUpdate(int id) {
+    return "/diwali-enrollments/$id";
+  }
   // ------------------------------------------------------------
   // Diwali Weekly Payment
   // POST
@@ -268,6 +274,11 @@ class ApiConstants {
   // ============================================================
 
   static const String emiProfitReport = "/reports/emi-profit";
+
+  // PATCH /api/enrollments/:id/nominee
+static String enrollmentNominee(int id) {
+  return "/enrollments/$id/nominee";
+}
 
   // ============================================================
   // HEALTH

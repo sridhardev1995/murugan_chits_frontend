@@ -41,14 +41,22 @@ class DiwaliEnrollmentController extends GetxController {
   final enrollments = <DiwaliEnrollmentModel>[].obs;
 
   final isLoading = false.obs;
-  final isLoadingMore = false.obs;
+  final isDeletingEnrollment = false.obs;
 
+  // Kept for compatibility. The list now loads every page at once.
   final page = 1.obs;
   final totalPages = 1.obs;
 
-  static const int _limit = 20;
+  /// Backend allows a maximum of 100 per page.
+  static const int _limit = 100;
 
   final scrollController = ScrollController();
+
+  final isUpdatingEnrollmentChits = false.obs;
+
+  /// Incremented for every list request. Responses of older requests
+  /// are ignored so a slow old search can never overwrite a newer one.
+  int _requestId = 0;
 
   // ============================================================
   // SEARCH
@@ -56,6 +64,11 @@ class DiwaliEnrollmentController extends GetxController {
 
   final searchController = TextEditingController();
   final hasSearchText = false.obs;
+
+  /// The search text used by the last list request (for empty state UI)
+  final activeSearch = ''.obs;
+
+  String _lastSearchText = '';
 
   Timer? _debounce;
 
@@ -134,7 +147,6 @@ class DiwaliEnrollmentController extends GetxController {
 
     fetchEnrollments(reset: true);
 
-    scrollController.addListener(_onScroll);
     searchController.addListener(_onSearchChanged);
   }
 
@@ -148,7 +160,6 @@ class DiwaliEnrollmentController extends GetxController {
 
     _debounce?.cancel();
 
-    scrollController.removeListener(_onScroll);
     scrollController.dispose();
 
     searchController.removeListener(_onSearchChanged);
@@ -158,54 +169,59 @@ class DiwaliEnrollmentController extends GetxController {
   }
 
   // ============================================================
-  // SCROLL
-  // ============================================================
-
-  void _onScroll() {
-    if (!scrollController.hasClients) return;
-
-    final position = scrollController.position;
-
-    final nearBottom =
-        position.pixels >= position.maxScrollExtent - 250;
-
-    if (nearBottom) {
-      loadMore();
-    }
-  }
-
-  // ============================================================
   // SEARCH
   // ============================================================
 
   void _onSearchChanged() {
-    hasSearchText.value =
-        searchController.text.trim().isNotEmpty;
+    final text = searchController.text.trim();
 
-    _log(
-      '⌨️ [search] text="${searchController.text}"',
-    );
+    hasSearchText.value = text.isNotEmpty;
 
-    if (_debounce?.isActive ?? false) {
-      _debounce!.cancel();
+    // TextEditingController notifies on cursor / selection changes too.
+    // Ignore those - only react when the text really changed.
+    if (text == _lastSearchText) {
+      return;
     }
+
+    _log('⌨️ [search] text="$text"');
+
+    _debounce?.cancel();
 
     _debounce = Timer(
       const Duration(milliseconds: 400),
-      () {
-        fetchEnrollments(reset: true);
-      },
+      _runSearch,
     );
+  }
+
+  void _runSearch() {
+    final text = searchController.text.trim();
+
+    if (text == _lastSearchText) {
+      return;
+    }
+
+    _lastSearchText = text;
+
+    fetchEnrollments(reset: true);
+  }
+
+  /// Search immediately (keyboard "search" button)
+  void searchNow() {
+    _debounce?.cancel();
+
+    _runSearch();
   }
 
   void clearSearch() {
     _log('⌨️ [clearSearch]');
 
+    _debounce?.cancel();
+
     searchController.clear();
 
     hasSearchText.value = false;
 
-    fetchEnrollments(reset: true);
+    _runSearch();
   }
 
   // ============================================================
@@ -213,130 +229,135 @@ class DiwaliEnrollmentController extends GetxController {
   // ============================================================
 
   void changeStatus(String status) {
-    _log(
-      '🎛️ [changeStatus] "$status"',
-    );
+    _log('🎛️ [changeStatus] "$status"');
+
+    if (selectedStatus.value == status) {
+      return;
+    }
 
     selectedStatus.value = status;
+
+    _debounce?.cancel();
+    _lastSearchText = searchController.text.trim();
 
     fetchEnrollments(reset: true);
   }
 
   // ============================================================
-  // FETCH ENROLLMENTS
+  // SORT
+  //
+  // 1. Highest chits first, lowest last
+  // 2. Same chits -> customer name A-Z
+  // 3. Same name  -> newest enrollment first
   // ============================================================
 
-  Future<void> fetchEnrollments({
-    bool reset = false,
-  }) async {
-    _log(
-      '🔵 [fetchEnrollments] '
-      'reset=$reset '
-      'page=${page.value} '
-      'search="${searchController.text.trim()}" '
-      'status="${selectedStatus.value}"',
-    );
+  int _compareEnrollments(
+    DiwaliEnrollmentModel a,
+    DiwaliEnrollmentModel b,
+  ) {
+    final byChits = b.currentChits.compareTo(a.currentChits);
 
-    if (reset) {
-      page.value = 1;
-      isLoading.value = true;
-    } else {
-      isLoadingMore.value = true;
+    if (byChits != 0) {
+      return byChits;
     }
 
-    try {
-      final result =
-          await _repository.getEnrollments(
-        page: page.value,
-        limit: _limit,
-        search: searchController.text.trim(),
-        status: selectedStatus.value,
-      );
+    final byName = a.customerName.toLowerCase().compareTo(
+          b.customerName.toLowerCase(),
+        );
 
-      _log(
-        '🟢 [fetchEnrollments] '
-        'raw keys=${result.keys}',
-      );
-
-      final fetched =
-          result['enrollments']
-              as List<DiwaliEnrollmentModel>;
-
-      final pagination =
-          result['pagination']
-                  as Map<String, dynamic>? ??
-              {};
-
-      _log(
-        '🟢 [fetchEnrollments] '
-        'fetched=${fetched.length} '
-        'pagination=$pagination',
-      );
-
-      totalPages.value = _toInt(
-        pagination['totalPages'],
-        fallback: 1,
-      );
-
-      if (reset) {
-        enrollments.assignAll(fetched);
-      } else {
-        enrollments.addAll(fetched);
-      }
-
-      enrollments.sort(
-        (a, b) =>
-            b.currentChits.compareTo(
-          a.currentChits,
-        ),
-      );
-
-      _log(
-        '🟢 [fetchEnrollments] '
-        'list total=${enrollments.length} '
-        'totalPages=${totalPages.value}',
-      );
-    } catch (e, st) {
-      _log(
-        '🔴 [fetchEnrollments] '
-        'ERROR: $e\n$st',
-      );
-
-      _showError(e);
-    } finally {
-      isLoading.value = false;
-      isLoadingMore.value = false;
+    if (byName != 0) {
+      return byName;
     }
+
+    return b.id.compareTo(a.id);
   }
 
   // ============================================================
-  // LOAD MORE
+  // FETCH ENROLLMENTS
+  //
+  // Loads ALL pages, removes duplicates, then sorts the complete
+  // list so the order is always correct on the frontend.
   // ============================================================
 
-  Future<void> loadMore() async {
-    if (isLoading.value ||
-        isLoadingMore.value) {
-      return;
-    }
+  Future<void> fetchEnrollments({
+    bool reset = true,
+  }) async {
+    final requestId = ++_requestId;
 
-    if (page.value >= totalPages.value) {
-      _log(
-        '⚪ [loadMore] '
-        'last page reached '
-        '${page.value}/${totalPages.value}',
-      );
-
-      return;
-    }
-
-    page.value++;
+    final search = searchController.text.trim();
+    final status = selectedStatus.value;
 
     _log(
-      '🔵 [loadMore] '
-      'loading page=${page.value}',
+      '🔵 [fetchEnrollments] '
+      'id=$requestId '
+      'search="$search" '
+      'status="$status"',
     );
 
-    await fetchEnrollments();
+    isLoading.value = true;
+
+    try {
+      final byId = <int, DiwaliEnrollmentModel>{};
+
+      int currentPage = 1;
+      int pages = 1;
+
+      do {
+        final result = await _repository.getEnrollments(
+          page: currentPage,
+          limit: _limit,
+          search: search,
+          status: status,
+        );
+
+        // A newer request was started - ignore this old response
+        if (requestId != _requestId) {
+          _log('⚪ [fetchEnrollments] id=$requestId ignored (stale)');
+          return;
+        }
+
+        final fetched = result['enrollments'] as List<DiwaliEnrollmentModel>;
+
+        final pagination =
+            result['pagination'] as Map<String, dynamic>? ?? {};
+
+        pages = _toInt(pagination['totalPages'], fallback: 1);
+
+        for (final item in fetched) {
+          byId[item.id] = item;
+        }
+
+        _log(
+          '🟢 [fetchEnrollments] '
+          'page=$currentPage/$pages '
+          'fetched=${fetched.length}',
+        );
+
+        currentPage++;
+      } while (currentPage <= pages);
+
+      final sorted = byId.values.toList()..sort(_compareEnrollments);
+
+      page.value = 1;
+      totalPages.value = 1;
+
+      enrollments.assignAll(sorted);
+
+      activeSearch.value = search;
+
+      _log('🟢 [fetchEnrollments] list total=${enrollments.length}');
+    } catch (e, st) {
+      _log('🔴 [fetchEnrollments] ERROR: $e\n$st');
+
+      if (requestId == _requestId) {
+        _showError(e);
+      }
+    } finally {
+      // Only the latest request controls the loading flag
+      if (requestId == _requestId) {
+        isLoading.value = false;
+      }
+    }
   }
 
   // ============================================================
@@ -344,13 +365,12 @@ class DiwaliEnrollmentController extends GetxController {
   // ============================================================
 
   Future<void> refreshEnrollments() async {
-    _log(
-      '🔵 [refreshEnrollments]',
-    );
+    _log('🔵 [refreshEnrollments]');
 
-    await fetchEnrollments(
-      reset: true,
-    );
+    _debounce?.cancel();
+    _lastSearchText = searchController.text.trim();
+
+    await fetchEnrollments(reset: true);
   }
 
   // ============================================================
@@ -360,35 +380,23 @@ class DiwaliEnrollmentController extends GetxController {
   Future<List<CustomerModel>> searchCustomers(
     String query,
   ) async {
-    _log(
-      '🔵 [searchCustomers] '
-      'query="$query"',
-    );
+    _log('🔵 [searchCustomers] query="$query"');
 
     try {
-      final result =
-          await _customerRepository.getCustomers(
+      final result = await _customerRepository.getCustomers(
         page: 1,
         limit: 20,
         search: query.trim(),
         status: 'Active',
       );
 
-      final list =
-          result['customers']
-              as List<CustomerModel>;
+      final list = result['customers'] as List<CustomerModel>;
 
-      _log(
-        '🟢 [searchCustomers] '
-        'count=${list.length}',
-      );
+      _log('🟢 [searchCustomers] count=${list.length}');
 
       return list;
     } catch (e, st) {
-      _log(
-        '🔴 [searchCustomers] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [searchCustomers] ERROR: $e\n$st');
 
       _showError(e);
 
@@ -400,35 +408,23 @@ class DiwaliEnrollmentController extends GetxController {
   // SCHEME SEARCH
   // ============================================================
 
-  Future<List<DiwaliSchemeModel>>
-      searchActiveSchemes() async {
-    _log(
-      '🔵 [searchActiveSchemes]',
-    );
+  Future<List<DiwaliSchemeModel>> searchActiveSchemes() async {
+    _log('🔵 [searchActiveSchemes]');
 
     try {
-      final result =
-          await _schemeRepository.getSchemes(
+      final result = await _schemeRepository.getSchemes(
         page: 1,
         limit: 50,
         status: 'Active',
       );
 
-      final list =
-          result['schemes']
-              as List<DiwaliSchemeModel>;
+      final list = result['schemes'] as List<DiwaliSchemeModel>;
 
-      _log(
-        '🟢 [searchActiveSchemes] '
-        'count=${list.length}',
-      );
+      _log('🟢 [searchActiveSchemes] count=${list.length}');
 
       return list;
     } catch (e, st) {
-      _log(
-        '🔴 [searchActiveSchemes] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [searchActiveSchemes] ERROR: $e\n$st');
 
       _showError(e);
 
@@ -440,13 +436,8 @@ class DiwaliEnrollmentController extends GetxController {
   // PICK CUSTOMER
   // ============================================================
 
-  void pickCustomer(
-    CustomerModel customer,
-  ) {
-    _log(
-      '⚪ [pickCustomer] '
-      'id=${customer.id}',
-    );
+  void pickCustomer(CustomerModel customer) {
+    _log('⚪ [pickCustomer] id=${customer.id}');
 
     selectedCustomer.value = customer;
   }
@@ -455,13 +446,8 @@ class DiwaliEnrollmentController extends GetxController {
   // PICK SCHEME
   // ============================================================
 
-  void pickScheme(
-    DiwaliSchemeModel scheme,
-  ) {
-    _log(
-      '⚪ [pickScheme] '
-      'id=${scheme.id}',
-    );
+  void pickScheme(DiwaliSchemeModel scheme) {
+    _log('⚪ [pickScheme] id=${scheme.id}');
 
     selectedScheme.value = scheme;
   }
@@ -471,9 +457,7 @@ class DiwaliEnrollmentController extends GetxController {
   // ============================================================
 
   void clearFormSelections() {
-    _log(
-      '⚪ [clearFormSelections]',
-    );
+    _log('⚪ [clearFormSelections]');
 
     selectedCustomer.value = null;
     selectedScheme.value = null;
@@ -483,15 +467,12 @@ class DiwaliEnrollmentController extends GetxController {
   // CREATE ENROLLMENT
   // ============================================================
 
-  Future<Map<String, dynamic>?>
-      createEnrollment(
+  Future<Map<String, dynamic>?> createEnrollment(
     int chits,
   ) async {
-    final customer =
-        selectedCustomer.value;
+    final customer = selectedCustomer.value;
 
-    final scheme =
-        selectedScheme.value;
+    final scheme = selectedScheme.value;
 
     _log(
       '🔵 [createEnrollment] '
@@ -501,31 +482,19 @@ class DiwaliEnrollmentController extends GetxController {
     );
 
     if (customer == null) {
-      _showError(
-        Exception(
-          'Please select a customer',
-        ),
-      );
+      _showError(Exception('Please select a customer'));
 
       return null;
     }
 
     if (scheme == null) {
-      _showError(
-        Exception(
-          'Please select a scheme',
-        ),
-      );
+      _showError(Exception('Please select a scheme'));
 
       return null;
     }
 
     if (chits <= 0) {
-      _showError(
-        Exception(
-          'Enter a valid number of chits',
-        ),
-      );
+      _showError(Exception('Enter a valid number of chits'));
 
       return null;
     }
@@ -533,30 +502,21 @@ class DiwaliEnrollmentController extends GetxController {
     isSaving.value = true;
 
     try {
-      final result =
-          await _repository.createEnrollment(
+      final result = await _repository.createEnrollment(
         customerId: customer.id,
         schemeId: scheme.id,
         chits: chits,
       );
 
-      _log(
-        '🟢 [createEnrollment] '
-        'result=$result',
-      );
+      _log('🟢 [createEnrollment] result=$result');
 
       clearFormSelections();
 
-      await fetchEnrollments(
-        reset: true,
-      );
+      await fetchEnrollments(reset: true);
 
       return result;
     } catch (e, st) {
-      _log(
-        '🔴 [createEnrollment] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [createEnrollment] ERROR: $e\n$st');
 
       _showError(e);
 
@@ -573,36 +533,22 @@ class DiwaliEnrollmentController extends GetxController {
   Future<void> loadEnrollmentDetail(
     int id,
   ) async {
-    _log(
-      '🔵 [loadEnrollmentDetail] '
-      'id=$id',
-    );
+    _log('🔵 [loadEnrollmentDetail] id=$id');
 
     isDetailLoading.value = true;
 
     try {
-      final result =
-          await _repository.getEnrollmentDetail(
-        id,
-      );
+      final result = await _repository.getEnrollmentDetail(id);
 
-      _log(
-        '🟢 [loadEnrollmentDetail] '
-        'keys=${result.keys}',
-      );
+      _log('🟢 [loadEnrollmentDetail] keys=${result.keys}');
 
-      currentEnrollment.value =
-          result['enrollment']
-              as DiwaliEnrollmentModel;
+      currentEnrollment.value = result['enrollment'] as DiwaliEnrollmentModel;
 
       weeks.assignAll(
-        result['weeks']
-            as List<DiwaliEnrollmentWeekModel>,
+        result['weeks'] as List<DiwaliEnrollmentWeekModel>,
       );
 
-      summary.value =
-          result['summary']
-              as EnrollmentSummary;
+      summary.value = result['summary'] as EnrollmentSummary;
 
       _log(
         '🟢 [loadEnrollmentDetail] '
@@ -616,10 +562,7 @@ class DiwaliEnrollmentController extends GetxController {
 
       await loadAdjustmentLogs(id);
     } catch (e, st) {
-      _log(
-        '🔴 [loadEnrollmentDetail] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [loadEnrollmentDetail] ERROR: $e\n$st');
 
       _showError(e);
     } finally {
@@ -647,9 +590,7 @@ class DiwaliEnrollmentController extends GetxController {
 
     if (payments.isEmpty) {
       _showError(
-        Exception(
-          'Please enter at least one payment amount',
-        ),
+        Exception('Please enter at least one payment amount'),
       );
 
       return false;
@@ -658,60 +599,37 @@ class DiwaliEnrollmentController extends GetxController {
     isPaying.value = true;
 
     try {
-      // ==========================================================
       // 1. SAVE PAYMENT
-      // ==========================================================
-
-      final result =
-          await _repository.payWeek(
+      final result = await _repository.payWeek(
         enrollmentId: enrollmentId,
         weekNumber: weekNumber,
         payments: payments,
         paymentDate: paymentDate,
       );
 
-      _log(
-        '🟢 [payWeek] '
-        'result=$result',
-      );
+      _log('🟢 [payWeek] result=$result');
 
-      final updatedWeek =
-          result['week']
-              as DiwaliEnrollmentWeekModel;
+      final updatedWeek = result['week'] as DiwaliEnrollmentWeekModel;
 
-      final index =
-          weeks.indexWhere(
-        (w) =>
-            w.weekNumber ==
-            weekNumber,
+      final index = weeks.indexWhere(
+        (w) => w.weekNumber == weekNumber,
       );
 
       if (index != -1) {
         weeks[index] = updatedWeek;
       }
 
-      // ==========================================================
       // 2. CAPTURE RECEIPT DETAILS
-      // ==========================================================
-
-      final receiptNumber =
-          result['receiptNumber']
-                  ?.toString() ??
-              result['receipt_number']
-                  ?.toString();
+      final receiptNumber = result['receiptNumber']?.toString() ??
+          result['receipt_number']?.toString();
 
       final paidAmount = _toDouble(
         result['paidAmount'] ??
             result['paid_amount'] ??
-            _calculatePaymentTotal(
-              payments,
-            ),
+            _calculatePaymentTotal(payments),
       );
 
-      final paymentMode =
-          _extractPaymentMode(
-        payments,
-      );
+      final paymentMode = _extractPaymentMode(payments);
 
       _log(
         '🧾 [payWeek] '
@@ -720,89 +638,87 @@ class DiwaliEnrollmentController extends GetxController {
         'mode=$paymentMode',
       );
 
-      // ==========================================================
       // 3. REFRESH ENROLLMENT
-      // ==========================================================
-      //
-      // This is important.
-      //
-      // Backend detail API calculates:
-      //
-      // balance = totalDue - totalPaid
-      //
-      // So we MUST refresh before reading
-      // summary.balance.
-      //
+      await loadEnrollmentDetail(enrollmentId);
 
-      await loadEnrollmentDetail(
-        enrollmentId,
-      );
-
-      // ==========================================================
       // 4. GET ACTUAL REMAINING BALANCE
-      // ==========================================================
+      final latestSummary = summary.value;
 
-      final latestSummary =
-          summary.value;
-
-      final remainingBalance =
-          latestSummary?.balance ?? 0;
+      final remainingBalance = latestSummary?.balance ?? 0;
 
       _log(
         '💰 [payWeek] '
-        'latestTotalPaid='
-        '${latestSummary?.totalPaid} '
-        'latestTotalDue='
-        '${latestSummary?.totalDue} '
-        'remainingBalance='
-        '$remainingBalance',
+        'latestTotalPaid=${latestSummary?.totalPaid} '
+        'latestTotalDue=${latestSummary?.totalDue} '
+        'remainingBalance=$remainingBalance',
       );
 
-      // ==========================================================
       // 5. STOP PAYMENT LOADING
-      // ==========================================================
-
       isPaying.value = false;
 
-      // ==========================================================
       // 6. SHOW RECEIPT
-      // ==========================================================
-
       _showPaymentReceipt(
         receiptNumber: receiptNumber,
         customerName: _customerName(),
         customerCode: _customerCode(),
         schemeName: _schemeName(),
-        installmentLabel:
-            'Week $weekNumber',
-        paidAmount:
-            _formatAmount(
-          paidAmount,
-        ),
+        installmentLabel: 'Week $weekNumber',
+        paidAmount: _formatAmount(paidAmount),
         paymentMode: paymentMode,
-        paymentDate:
-            paymentDate ??
-            _formatDate(
-              DateTime.now(),
-            ),
-        remainingBalance:
-            _formatAmount(
-          remainingBalance,
-        ),
+        paymentDate: paymentDate ?? _formatDate(DateTime.now()),
+        remainingBalance: _formatAmount(remainingBalance),
       );
 
       return true;
     } catch (e, st) {
-      _log(
-        '🔴 [payWeek] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [payWeek] ERROR: $e\n$st');
 
       _showError(e);
 
       return false;
     } finally {
       isPaying.value = false;
+    }
+  }
+
+  // ============================================================
+  // DELETE ENROLLMENT
+  // ============================================================
+
+  Future<bool> deleteEnrollment(int enrollmentId) async {
+    isDeletingEnrollment.value = true;
+
+    try {
+      final message = await _repository.deleteEnrollment(enrollmentId);
+
+      _log('🟢 [deleteEnrollment] $message');
+
+      // Clear detail state so stale data is never shown
+      currentEnrollment.value = null;
+      summary.value = null;
+      weeks.clear();
+      paymentHistory.clear();
+      adjustmentLogs.clear();
+
+      enrollments.removeWhere((e) => e.id == enrollmentId);
+
+      await fetchEnrollments(reset: true);
+
+      Get.snackbar(
+        'Deleted',
+        message,
+        snackPosition: SnackPosition.BOTTOM,
+      );
+
+      return true;
+    } catch (e, st) {
+      _log('🔴 [deleteEnrollment] ERROR: $e\n$st');
+
+      _showError(e);
+
+      return false;
+    } finally {
+      isDeletingEnrollment.value = false;
     }
   }
 
@@ -825,11 +741,7 @@ class DiwaliEnrollmentController extends GetxController {
     );
 
     if (totalAmount <= 0) {
-      _showError(
-        Exception(
-          'Enter a valid payment amount',
-        ),
-      );
+      _showError(Exception('Enter a valid payment amount'));
 
       return false;
     }
@@ -837,146 +749,66 @@ class DiwaliEnrollmentController extends GetxController {
     isBulkPaying.value = true;
 
     try {
-      // ==========================================================
       // 1. SAVE BULK PAYMENT
-      // ==========================================================
-
-      final result =
-          await _repository.bulkPay(
+      final result = await _repository.bulkPay(
         enrollmentId: enrollmentId,
         totalAmount: totalAmount,
         paymentMode: paymentMode,
         paymentDate: paymentDate,
       );
 
-      _log(
-        '🟢 [bulkPay] '
-        'result=$result',
-      );
+      _log('🟢 [bulkPay] result=$result');
 
-      // ==========================================================
       // 2. CAPTURE RECEIPT DATA
-      // ==========================================================
-
-      final receiptNumber =
-          result['receiptNumber']
-                  ?.toString() ??
-              result['receipt_number']
-                  ?.toString();
+      final receiptNumber = result['receiptNumber']?.toString() ??
+          result['receipt_number']?.toString();
 
       final applied = _toDouble(
-        result['appliedAmount'] ??
-            result['applied_amount'] ??
-            0,
+        result['appliedAmount'] ?? result['applied_amount'] ?? 0,
       );
 
-      _log(
-        '🧾 [bulkPay] '
-        'receipt=$receiptNumber '
-        'applied=$applied',
-      );
+      _log('🧾 [bulkPay] receipt=$receiptNumber applied=$applied');
 
-      // ==========================================================
       // 3. REFRESH ENROLLMENT
-      // ==========================================================
-      //
-      // IMPORTANT:
-      // Do NOT read balance before this refresh.
-      //
-      // The old code was doing:
-      //
-      // remainingBalance =
-      //     _extractBulkRemainingBalance(result);
-      //
-      // before refreshing.
-      //
-      // That caused ₹0.00.
-      //
+      await loadEnrollmentDetail(enrollmentId);
 
-      await loadEnrollmentDetail(
-        enrollmentId,
-      );
-
-      // ==========================================================
       // 4. GET LATEST BALANCE
-      // ==========================================================
+      final latestSummary = summary.value;
 
-      final latestSummary =
-          summary.value;
-
-      final remainingBalance =
-          latestSummary?.balance ?? 0;
+      final remainingBalance = latestSummary?.balance ?? 0;
 
       _log(
         '💰 [bulkPay] '
-        'latestTotalPaid='
-        '${latestSummary?.totalPaid} '
-        'latestTotalDue='
-        '${latestSummary?.totalDue} '
-        'remainingBalance='
-        '$remainingBalance',
+        'latestTotalPaid=${latestSummary?.totalPaid} '
+        'latestTotalDue=${latestSummary?.totalDue} '
+        'remainingBalance=$remainingBalance',
       );
 
-      // ==========================================================
       // 5. FIND COVERED WEEKS
-      // ==========================================================
-      //
-      // Backend may not return coveredWeeks directly.
-      // So we use the freshly loaded payment history.
-      //
+      final coveredWeeks = _extractCoveredWeeksFromHistory(receiptNumber);
 
-      final coveredWeeks =
-          _extractCoveredWeeksFromHistory(
-        receiptNumber,
-      );
+      _log('📅 [bulkPay] coveredWeeks=$coveredWeeks');
 
-      _log(
-        '📅 [bulkPay] '
-        'coveredWeeks=$coveredWeeks',
-      );
-
-      // ==========================================================
       // 6. STOP LOADING
-      // ==========================================================
-
       isBulkPaying.value = false;
 
-      // ==========================================================
       // 7. SHOW RECEIPT
-      // ==========================================================
-
       _showPaymentReceipt(
         receiptNumber: receiptNumber,
         customerName: _customerName(),
         customerCode: _customerCode(),
         schemeName: _schemeName(),
-        installmentLabel:
-            'Advance / Bulk Payment',
-        paidAmount: _formatAmount(
-          applied > 0
-              ? applied
-              : totalAmount,
-        ),
+        installmentLabel: 'Advance / Bulk Payment',
+        paidAmount: _formatAmount(applied > 0 ? applied : totalAmount),
         paymentMode: paymentMode,
-        paymentDate:
-            paymentDate ??
-            _formatDate(
-              DateTime.now(),
-            ),
-        remainingBalance:
-            _formatAmount(
-          remainingBalance,
-        ),
-        coveredWeeks:
-            coveredWeeks,
+        paymentDate: paymentDate ?? _formatDate(DateTime.now()),
+        remainingBalance: _formatAmount(remainingBalance),
+        coveredWeeks: coveredWeeks,
       );
 
       return true;
     } catch (e, st) {
-      _log(
-        '🔴 [bulkPay] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [bulkPay] ERROR: $e\n$st');
 
       _showError(e);
 
@@ -1010,82 +842,75 @@ class DiwaliEnrollmentController extends GetxController {
       'coveredWeeks=$coveredWeeks',
     );
 
-    // ==========================================================
-    // CLOSE PAYMENT CONFIRM DIALOG
-    // ==========================================================
-    //
-    // The payment dialog is still open when this method is called.
-    //
-    // If we push receipt on top of it, the view's Navigator.pop()
-    // can accidentally close the receipt instead.
-    //
-    // So close the current payment dialog first.
-    //
+    // Payment entry dialog is opened using showDialog().
+    // Close that route before opening the receipt.
+    final navigator = Get.key.currentState;
 
-    if (Get.isDialogOpen ?? false) {
-      Get.back();
+    if (navigator != null && navigator.canPop()) {
+      navigator.pop();
+    } else {
+      _log('⚠️ No payment dialog route found to close');
+      return;
     }
 
-    // Small delay ensures the previous dialog is completely
-    // removed before opening the receipt dialog.
-    Future.delayed(
-  const Duration(milliseconds: 80),
-  () {
-    Get.dialog(
-      Dialog(
-        backgroundColor: Colors.transparent,
-        insetPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 24,
-        ),
-        child: Stack(
-          children: [
-            SingleChildScrollView(
-              child: PaymentReceiptWidget(
-                receiptNumber: receiptNumber,
-                customerName: customerName,
-                customerCode: customerCode,
-                schemeName: schemeName,
-                installmentLabel: installmentLabel,
-                paidAmount: paidAmount,
-                paymentMode: paymentMode,
-                paymentDate: paymentDate,
-                remainingBalance: remainingBalance,
-                coveredWeeks: coveredWeeks,
-              ),
-            ),
+    // Wait until the payment dialog is fully dismissed.
+    Future.delayed(const Duration(milliseconds: 250), () {
+      if (isClosed) return;
 
-            Positioned(
-              right: 8,
-              top: 8,
-              child: Material(
-                color: Colors.black,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: () {
-                    if (Get.isDialogOpen ?? false) {
-                      Get.back();
-                    }
-                  },
-                  child: const Padding(
-                    padding: EdgeInsets.all(7),
-                    child: Icon(
-                      Icons.close,
-                      size: 20,
-                      color: Colors.white,
+      Get.dialog(
+        Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 24,
+          ),
+          child: Stack(
+            children: [
+              SingleChildScrollView(
+                child: PaymentReceiptWidget(
+                  receiptNumber: receiptNumber,
+                  customerName: customerName,
+                  customerCode: customerCode,
+                  schemeName: schemeName,
+                  installmentLabel: installmentLabel,
+                  paidAmount: paidAmount,
+                  paymentMode: paymentMode,
+                  paymentDate: paymentDate,
+                  remainingBalance: remainingBalance,
+                  coveredWeeks: coveredWeeks,
+                ),
+              ),
+              Positioned(
+                right: 8,
+                top: 8,
+                child: Material(
+                  color: Colors.black,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: () {
+                      // Close only the receipt dialog.
+                      if (Get.isDialogOpen ?? false) {
+                        Get.back();
+                      }
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.all(7),
+                      child: Icon(
+                        Icons.close,
+                        size: 20,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-      barrierDismissible: false,
-    );
-  },
-);
+        barrierDismissible: false,
+      );
+    });
   }
 
   // ============================================================
@@ -1099,9 +924,7 @@ class DiwaliEnrollmentController extends GetxController {
 
     for (final payment in payments) {
       total += _toDouble(
-        payment['amount'] ??
-            payment['amountPaid'] ??
-            payment['amount_paid'],
+        payment['amount'] ?? payment['amountPaid'] ?? payment['amount_paid'],
       );
     }
 
@@ -1122,18 +945,10 @@ class DiwaliEnrollmentController extends GetxController {
     final modes = <String>{};
 
     for (final payment in payments) {
-      final mode =
-          payment['paymentMode'] ??
-              payment['payment_mode'];
+      final mode = payment['paymentMode'] ?? payment['payment_mode'];
 
-      if (mode != null &&
-          mode
-              .toString()
-              .trim()
-              .isNotEmpty) {
-        modes.add(
-          mode.toString(),
-        );
+      if (mode != null && mode.toString().trim().isNotEmpty) {
+        modes.add(mode.toString());
       }
     }
 
@@ -1150,30 +965,20 @@ class DiwaliEnrollmentController extends GetxController {
 
   // ============================================================
   // REMAINING BALANCE
+  // (kept for compatibility - overall balance comes from summary)
   // ============================================================
-  //
-  // This helper is kept for compatibility if another part of
-  // the controller needs it.
-  //
-  // Overall enrollment balance MUST come from summary.balance.
-  //
 
   double _extractRemainingBalance(
     Map<String, dynamic> result,
     DiwaliEnrollmentWeekModel updatedWeek,
   ) {
-    final direct =
-        result['remainingBalance'] ??
-            result['remaining_balance'];
+    final direct = result['remainingBalance'] ?? result['remaining_balance'];
 
     if (direct != null) {
-      return _toDouble(
-        direct,
-      );
+      return _toDouble(direct);
     }
 
-    final weekBalance =
-        _readDynamicProperty(
+    final weekBalance = _readDynamicProperty(
       updatedWeek,
       const [
         'remainingBalance',
@@ -1182,9 +987,7 @@ class DiwaliEnrollmentController extends GetxController {
     );
 
     if (weekBalance != null) {
-      return _toDouble(
-        weekBalance,
-      );
+      return _toDouble(weekBalance);
     }
 
     return 0;
@@ -1197,11 +1000,10 @@ class DiwaliEnrollmentController extends GetxController {
   List<String> _extractCoveredWeeks(
     Map<String, dynamic> result,
   ) {
-    final dynamic raw =
-        result['coveredWeeks'] ??
-            result['covered_weeks'] ??
-            result['weeksCovered'] ??
-            result['weeks_covered'];
+    final dynamic raw = result['coveredWeeks'] ??
+        result['covered_weeks'] ??
+        result['weeksCovered'] ??
+        result['weeks_covered'];
 
     if (raw is! List) {
       return [];
@@ -1209,10 +1011,7 @@ class DiwaliEnrollmentController extends GetxController {
 
     return raw.map<String>((item) {
       if (item is Map) {
-        final week =
-            item['weekNumber'] ??
-                item['week_number'] ??
-                item['week'];
+        final week = item['weekNumber'] ?? item['week_number'] ?? item['week'];
 
         if (week != null) {
           return 'Week $week';
@@ -1221,82 +1020,46 @@ class DiwaliEnrollmentController extends GetxController {
         return item.toString();
       }
 
-      final value =
-          item.toString();
+      final value = item.toString();
 
-      return value.startsWith(
-        'Week',
-      )
-          ? value
-          : 'Week $value';
+      return value.startsWith('Week') ? value : 'Week $value';
     }).toList();
   }
 
   // ============================================================
   // COVERED WEEKS FROM PAYMENT HISTORY
   // ============================================================
-  //
-  // Bulk payment uses one receipt number for multiple weeks.
-  //
-  // Example:
-  //
-  // SMC-26-27-000010
-  //
-  // Week 1 -> ₹1000
-  // Week 2 -> ₹1000
-  // Week 3 -> ₹500
-  //
-  // All rows have the same receipt_number.
-  //
-  // We read payment history after refresh and collect those weeks.
-  //
 
   List<String> _extractCoveredWeeksFromHistory(
     String? receiptNumber,
   ) {
-    if (receiptNumber == null ||
-        receiptNumber.trim().isEmpty) {
+    if (receiptNumber == null || receiptNumber.trim().isEmpty) {
       return [];
     }
 
     final weekNumbers = <int>{};
 
-    for (final payment
-        in paymentHistory) {
+    for (final payment in paymentHistory) {
       final paymentReceipt =
-          payment['receipt_number'] ??
-              payment['receiptNumber'];
+          payment['receipt_number'] ?? payment['receiptNumber'];
 
-      if (paymentReceipt
-              ?.toString() !=
-          receiptNumber) {
+      if (paymentReceipt?.toString() != receiptNumber) {
         continue;
       }
 
       final rawWeek =
-          payment['week_number'] ??
-              payment['weekNumber'] ??
-              payment['week'];
+          payment['week_number'] ?? payment['weekNumber'] ?? payment['week'];
 
-      final week =
-          _toInt(rawWeek);
+      final week = _toInt(rawWeek);
 
       if (week > 0) {
-        weekNumbers.add(
-          week,
-        );
+        weekNumbers.add(week);
       }
     }
 
-    final sortedWeeks =
-        weekNumbers.toList()
-          ..sort();
+    final sortedWeeks = weekNumbers.toList()..sort();
 
-    return sortedWeeks
-        .map(
-          (week) => 'Week $week',
-        )
-        .toList();
+    return sortedWeeks.map((week) => 'Week $week').toList();
   }
 
   // ============================================================
@@ -1304,15 +1067,13 @@ class DiwaliEnrollmentController extends GetxController {
   // ============================================================
 
   String? _customerName() {
-    final enrollment =
-        currentEnrollment.value;
+    final enrollment = currentEnrollment.value;
 
     if (enrollment == null) {
       return null;
     }
 
-    final dynamic value =
-        _readDynamicProperty(
+    final dynamic value = _readDynamicProperty(
       enrollment,
       const [
         'customerName',
@@ -1329,15 +1090,13 @@ class DiwaliEnrollmentController extends GetxController {
   // ============================================================
 
   String? _customerCode() {
-    final enrollment =
-        currentEnrollment.value;
+    final enrollment = currentEnrollment.value;
 
     if (enrollment == null) {
       return null;
     }
 
-    final dynamic value =
-        _readDynamicProperty(
+    final dynamic value = _readDynamicProperty(
       enrollment,
       const [
         'customerCode',
@@ -1354,15 +1113,13 @@ class DiwaliEnrollmentController extends GetxController {
   // ============================================================
 
   String? _schemeName() {
-    final enrollment =
-        currentEnrollment.value;
+    final enrollment = currentEnrollment.value;
 
     if (enrollment == null) {
       return null;
     }
 
-    final dynamic value =
-        _readDynamicProperty(
+    final dynamic value = _readDynamicProperty(
       enrollment,
       const [
         'schemeName',
@@ -1388,9 +1145,7 @@ class DiwaliEnrollmentController extends GetxController {
     for (final name in names) {
       try {
         if (object is Map) {
-          if (object.containsKey(
-            name,
-          )) {
+          if (object.containsKey(name)) {
             return object[name];
           }
         }
@@ -1484,9 +1239,7 @@ class DiwaliEnrollmentController extends GetxController {
   // FORMAT AMOUNT
   // ============================================================
 
-  String _formatAmount(
-    double amount,
-  ) {
+  String _formatAmount(double amount) {
     return '₹${amount.toStringAsFixed(2)}';
   }
 
@@ -1494,20 +1247,10 @@ class DiwaliEnrollmentController extends GetxController {
   // FORMAT DATE
   // ============================================================
 
-  String _formatDate(
-    DateTime date,
-  ) {
-    final day =
-        date.day.toString().padLeft(
-              2,
-              '0',
-            );
+  String _formatDate(DateTime date) {
+    final day = date.day.toString().padLeft(2, '0');
 
-    final month =
-        date.month.toString().padLeft(
-              2,
-              '0',
-            );
+    final month = date.month.toString().padLeft(2, '0');
 
     return '$day-$month-${date.year}';
   }
@@ -1519,39 +1262,22 @@ class DiwaliEnrollmentController extends GetxController {
   Future<void> loadPaymentHistory(
     int enrollmentId,
   ) async {
-    _log(
-      '🔵 [paymentHistory] '
-      'enrollmentId=$enrollmentId',
-    );
+    _log('🔵 [paymentHistory] enrollmentId=$enrollmentId');
 
-    isPaymentHistoryLoading.value =
-        true;
+    isPaymentHistoryLoading.value = true;
 
     try {
-      final result =
-          await _repository
-              .getPaymentHistory(
-        enrollmentId,
-      );
+      final result = await _repository.getPaymentHistory(enrollmentId);
 
-      _log(
-        '🟢 [paymentHistory] '
-        'count=${result.length}',
-      );
+      _log('🟢 [paymentHistory] count=${result.length}');
 
-      paymentHistory.assignAll(
-        result,
-      );
+      paymentHistory.assignAll(result);
     } catch (e, st) {
-      _log(
-        '🔴 [paymentHistory] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [paymentHistory] ERROR: $e\n$st');
 
       _showError(e);
     } finally {
-      isPaymentHistoryLoading.value =
-          false;
+      isPaymentHistoryLoading.value = false;
     }
   }
 
@@ -1561,8 +1287,7 @@ class DiwaliEnrollmentController extends GetxController {
 
   void viewPaymentReceipt(Map<String, dynamic> payment) {
     final receiptNumber =
-        (payment['receipt_number'] ?? payment['receiptNumber'])
-            ?.toString();
+        (payment['receipt_number'] ?? payment['receiptNumber'])?.toString();
 
     if (receiptNumber == null ||
         receiptNumber.trim().isEmpty ||
@@ -1575,8 +1300,6 @@ class DiwaliEnrollmentController extends GetxController {
       return;
     }
 
-    // A bulk receipt may cover multiple weeks. Use every history row
-    // with the same receipt number to rebuild the original receipt total.
     final matchingPayments = paymentHistory.where((item) {
       final itemReceipt =
           (item['receipt_number'] ?? item['receiptNumber'])?.toString();
@@ -1604,9 +1327,8 @@ class DiwaliEnrollmentController extends GetxController {
     final paymentMode = modes.isEmpty ? '-' : modes.join(' + ');
     final coveredWeeks = _extractCoveredWeeksFromHistory(receiptNumber);
 
-    final rawWeek = payment['week_number'] ??
-        payment['weekNumber'] ??
-        payment['week'];
+    final rawWeek =
+        payment['week_number'] ?? payment['weekNumber'] ?? payment['week'];
 
     final installmentLabel = coveredWeeks.length > 1
         ? 'Advance / Bulk Payment'
@@ -1619,8 +1341,6 @@ class DiwaliEnrollmentController extends GetxController {
     final rawDate =
         (payment['payment_date'] ?? payment['paymentDate'])?.toString();
 
-    // Do not show today's balance as if it were the historical balance.
-    // This field is used only if the API saved it with the payment row.
     final historicalBalance =
         payment['remaining_balance'] ?? payment['remainingBalance'];
 
@@ -1632,11 +1352,8 @@ class DiwaliEnrollmentController extends GetxController {
       installmentLabel: installmentLabel,
       paidAmount: _formatAmount(totalAmount),
       paymentMode: paymentMode,
-      paymentDate: rawDate == null ||
-              rawDate.isEmpty ||
-              rawDate == 'null'
-          ? '-'
-          : rawDate,
+      paymentDate:
+          rawDate == null || rawDate.isEmpty || rawDate == 'null' ? '-' : rawDate,
       remainingBalance: historicalBalance == null
           ? '-'
           : _formatAmount(_toDouble(historicalBalance)),
@@ -1660,51 +1377,37 @@ class DiwaliEnrollmentController extends GetxController {
       'reason=$reason',
     );
 
-    isRevertingPayment.value =
-        true;
+    isRevertingPayment.value = true;
 
     try {
-      final result =
-          await _repository.revertPayment(
+      final result = await _repository.revertPayment(
         transactionId: transactionId,
         reason: reason,
       );
 
-      _log(
-        '🟢 [revertPayment] '
-        'result=$result',
-      );
+      _log('🟢 [revertPayment] result=$result');
 
-      await loadEnrollmentDetail(
-        enrollmentId,
-      );
+      await loadEnrollmentDetail(enrollmentId);
 
       final amount = _toDouble(
-        result['reversedAmount'] ??
-            result['reversed_amount'],
+        result['reversedAmount'] ?? result['reversed_amount'],
       );
 
       Get.snackbar(
         'Payment Reverted',
-        '₹${amount.toStringAsFixed(0)} '
-            'payment reverted',
-        snackPosition:
-            SnackPosition.BOTTOM,
+        '₹${amount.toStringAsFixed(0)} payment reverted',
+        snackPosition: SnackPosition.BOTTOM,
       );
 
       return true;
     } catch (e, st) {
-      _log(
-        '🔴 [revertPayment] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [revertPayment] ERROR: $e\n$st');
 
       _showError(e);
 
       return false;
     } finally {
-      isRevertingPayment.value =
-          false;
+      isRevertingPayment.value = false;
     }
   }
 
@@ -1724,58 +1427,86 @@ class DiwaliEnrollmentController extends GetxController {
       'reason=$reason',
     );
 
-    isRevertingPaymentGroup.value =
-        true;
+    isRevertingPaymentGroup.value = true;
 
     try {
-      final result =
-          await _repository
-              .revertPaymentGroup(
-        paymentGroupId:
-            paymentGroupId,
+      final result = await _repository.revertPaymentGroup(
+        paymentGroupId: paymentGroupId,
         reason: reason,
       );
 
-      _log(
-        '🟢 [revertGroup] '
-        'result=$result',
-      );
+      _log('🟢 [revertGroup] result=$result');
 
-      await loadEnrollmentDetail(
-        enrollmentId,
-      );
+      await loadEnrollmentDetail(enrollmentId);
 
       final amount = _toDouble(
-        result['totalReversed'] ??
-            result['total_reversed'],
+        result['totalReversed'] ?? result['total_reversed'],
       );
 
       final count = _toInt(
-        result['transactionCount'] ??
-            result['transaction_count'],
+        result['transactionCount'] ?? result['transaction_count'],
       );
 
       Get.snackbar(
         'Payment Group Reverted',
-        '$count payment(s) reverted • '
-            '₹${amount.toStringAsFixed(0)}',
-        snackPosition:
-            SnackPosition.BOTTOM,
+        '$count payment(s) reverted • ₹${amount.toStringAsFixed(0)}',
+        snackPosition: SnackPosition.BOTTOM,
       );
 
       return true;
     } catch (e, st) {
-      _log(
-        '🔴 [revertGroup] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [revertGroup] ERROR: $e\n$st');
 
       _showError(e);
 
       return false;
     } finally {
-      isRevertingPaymentGroup.value =
-          false;
+      isRevertingPaymentGroup.value = false;
+    }
+  }
+
+  // ============================================================
+  // UPDATE ENROLLMENT CHITS
+  // ============================================================
+
+  Future<bool> updateEnrollmentChits({
+    required int enrollmentId,
+    required int chits,
+  }) async {
+    if (chits <= 0) {
+      _showError(Exception('Enter a valid chit count'));
+      return false;
+    }
+
+    isUpdatingEnrollmentChits.value = true;
+
+    try {
+      final result = await _repository.updateEnrollmentChits(
+        enrollmentId: enrollmentId,
+        chits: chits,
+      );
+
+      _log('Enrollment chits updated: $result');
+
+      // Refresh enrollment details, weekly schedule and summary.
+      await loadEnrollmentDetail(enrollmentId);
+
+      // Refresh the enrollment list (re-sorted by chits).
+      await fetchEnrollments(reset: true);
+
+      Get.snackbar(
+        'Success',
+        'Enrollment chits updated to $chits',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+
+      return true;
+    } catch (e, st) {
+      _log('Update enrollment chits error: $e\n$st');
+      _showError(e);
+      return false;
+    } finally {
+      isUpdatingEnrollmentChits.value = false;
     }
   }
 
@@ -1796,70 +1527,49 @@ class DiwaliEnrollmentController extends GetxController {
     );
 
     if (fromWeekNumber <= 0) {
-      _showError(
-        Exception(
-          'Enter a valid week number',
-        ),
-      );
+      _showError(Exception('Enter a valid week number'));
 
       return false;
     }
 
     if (newChits <= 0) {
-      _showError(
-        Exception(
-          'Enter a valid chit count',
-        ),
-      );
+      _showError(Exception('Enter a valid chit count'));
 
       return false;
     }
 
-    isModifyingChits.value =
-        true;
+    isModifyingChits.value = true;
 
     try {
-      final result =
-          await _repository.modifyChits(
+      final result = await _repository.modifyChits(
         enrollmentId: enrollmentId,
-        fromWeekNumber:
-            fromWeekNumber,
+        fromWeekNumber: fromWeekNumber,
         newChits: newChits,
       );
 
-      _log(
-        '🟢 [modifyChits] '
-        'result=$result',
-      );
+      _log('🟢 [modifyChits] result=$result');
 
       final updatedWeeks =
-          result['weeks']
-              as List<
-                  DiwaliEnrollmentWeekModel>?;
+          result['weeks'] as List<DiwaliEnrollmentWeekModel>?;
 
       if (updatedWeeks != null) {
-        weeks.assignAll(
-          updatedWeeks,
-        );
+        weeks.assignAll(updatedWeeks);
       }
 
-      await loadEnrollmentDetail(
-        enrollmentId,
-      );
+      await loadEnrollmentDetail(enrollmentId);
+
+      // current_chits changed, so refresh the sorted list too.
+      await fetchEnrollments(reset: true);
 
       return true;
     } catch (e, st) {
-      _log(
-        '🔴 [modifyChits] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [modifyChits] ERROR: $e\n$st');
 
       _showError(e);
 
       return false;
     } finally {
-      isModifyingChits.value =
-          false;
+      isModifyingChits.value = false;
     }
   }
 
@@ -1870,39 +1580,22 @@ class DiwaliEnrollmentController extends GetxController {
   Future<void> loadAdjustmentLogs(
     int enrollmentId,
   ) async {
-    _log(
-      '🔵 [adjustmentLogs] '
-      'enrollmentId=$enrollmentId',
-    );
+    _log('🔵 [adjustmentLogs] enrollmentId=$enrollmentId');
 
-    isAdjustmentLogsLoading.value =
-        true;
+    isAdjustmentLogsLoading.value = true;
 
     try {
-      final result =
-          await _repository
-              .getAdjustmentLogs(
-        enrollmentId,
-      );
+      final result = await _repository.getAdjustmentLogs(enrollmentId);
 
-      _log(
-        '🟢 [adjustmentLogs] '
-        'count=${result.length}',
-      );
+      _log('🟢 [adjustmentLogs] count=${result.length}');
 
-      adjustmentLogs.assignAll(
-        result,
-      );
+      adjustmentLogs.assignAll(result);
     } catch (e, st) {
-      _log(
-        '🔴 [adjustmentLogs] '
-        'ERROR: $e\n$st',
-      );
+      _log('🔴 [adjustmentLogs] ERROR: $e\n$st');
 
       _showError(e);
     } finally {
-      isAdjustmentLogsLoading.value =
-          false;
+      isAdjustmentLogsLoading.value = false;
     }
   }
 
@@ -1910,28 +1603,16 @@ class DiwaliEnrollmentController extends GetxController {
   // ERROR
   // ============================================================
 
-  void _showError(
-    Object error,
-  ) {
-    _log(
-      '🔴 [_showError] $error',
-    );
+  void _showError(Object error) {
+    _log('🔴 [_showError] $error');
 
-    final message =
-        error
-            .toString()
-            .replaceFirst(
-              'Exception: ',
-              '',
-            );
+    final message = error.toString().replaceFirst('Exception: ', '');
 
     Get.snackbar(
       'Error',
       message,
-      snackPosition:
-          SnackPosition.BOTTOM,
-      duration:
-          const Duration(seconds: 3),
+      snackPosition: SnackPosition.BOTTOM,
+      duration: const Duration(seconds: 3),
     );
   }
 
@@ -1955,10 +1636,7 @@ class DiwaliEnrollmentController extends GetxController {
       return value.toInt();
     }
 
-    return int.tryParse(
-          value.toString(),
-        ) ??
-        fallback;
+    return int.tryParse(value.toString()) ?? fallback;
   }
 
   double _toDouble(
@@ -1977,9 +1655,6 @@ class DiwaliEnrollmentController extends GetxController {
       return value.toDouble();
     }
 
-    return double.tryParse(
-          value.toString(),
-        ) ??
-        fallback;
+    return double.tryParse(value.toString()) ?? fallback;
   }
 }

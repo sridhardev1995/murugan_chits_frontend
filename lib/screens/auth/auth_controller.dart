@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 
 import 'package:sri_murugan_chits/models/user/user_model.dart';
@@ -11,231 +11,118 @@ class AuthController extends GetxController {
   final ApiService apiService = ApiService();
 
   final RxBool isLoading = false.obs;
-
   final RxBool isPasswordVisible = false.obs;
+  final Rx<UserModel?> user = Rx<UserModel?>(null);
 
-  final Rx<UserModel?> user =
-      Rx<UserModel?>(null);
+  void _log(String message) {
+    if (kDebugMode) debugPrint('[Auth] $message');
+  }
+
+  void _error(String title, String message) {
+    Get.snackbar(title, message, snackPosition: SnackPosition.BOTTOM);
+  }
 
   // ============================================================
   // LOGIN
   // ============================================================
 
-  Future<void> login(
-    String email,
-    String password,
-  ) async {
-    if (email.isEmpty) {
-      Get.snackbar(
-        "Login Failed",
-        "Please enter username",
-        snackPosition: SnackPosition.BOTTOM,
-      );
+  Future<void> login(String username, String password) async {
+    // Ignore double taps while a request is running.
+    if (isLoading.value) return;
+
+    if (username.isEmpty) {
+      _error('Login Failed', 'Please enter username');
       return;
     }
 
     if (password.isEmpty) {
-      Get.snackbar(
-        "Login Failed",
-        "Please enter password",
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      _error('Login Failed', 'Please enter password');
       return;
     }
 
-    try {
-      isLoading.value = true;
+    isLoading.value = true;
+    final sw = Stopwatch()..start();
 
+    try {
       final response = await apiService.post(
         ApiConstants.login,
         data: {
-          "username": email,
-          "password": password,
+          'username': username,
+          'password': password,
         },
       );
 
-      debugPrint(
-        "========== LOGIN RESPONSE ==========",
-      );
+      // This number tells you if the SERVER is the slow part.
+      _log('login API: ${sw.elapsedMilliseconds}ms '
+          '(status ${response.statusCode})');
 
-      debugPrint(
-        "STATUS CODE: ${response.statusCode}",
-      );
+      final data = response.data;
 
-      debugPrint(
-        "RESPONSE DATA: ${response.data}",
-      );
-
-      // ========================================================
-      // LOGIN SUCCESS
-      // ========================================================
-
-      if (response.data["success"] == true) {
-        final String token =
-            response.data["token"]?.toString() ?? "";
-
-        // ======================================================
-        // TOKEN VALIDATION
-        // ======================================================
+      if (data is Map && data['success'] == true) {
+        final token = data['token']?.toString() ?? '';
 
         if (token.isEmpty) {
-          Get.snackbar(
-            "Login Failed",
-            "Token was not received from server",
-            snackPosition: SnackPosition.BOTTOM,
-          );
+          _error('Login Failed', 'Token was not received from server');
           return;
         }
 
-        // ======================================================
-        // ADMIN DATA
-        // ======================================================
+        final admin = data['admin'];
+        final adminMap =
+            admin is Map ? Map<String, dynamic>.from(admin) : null;
 
-        final admin =
-            response.data["admin"];
-
-        final int? adminId =
-            admin?["id"] is int
-                ? admin["id"]
-                : int.tryParse(
-                    admin?["id"]?.toString() ?? "",
-                  );
-
-        final String? username =
-            admin?["username"]?.toString();
-
-        // ======================================================
-        // SAVE SESSION
-        // ======================================================
+        final int? adminId = adminMap?['id'] is int
+            ? adminMap!['id'] as int
+            : int.tryParse(adminMap?['id']?.toString() ?? '');
 
         await StorageService.saveSession(
           token: token,
           adminId: adminId,
-          username: username,
+          username: adminMap?['username']?.toString(),
         );
 
-        // ======================================================
-        // VERIFY TOKEN
-        // ======================================================
+        _log('session saved: ${sw.elapsedMilliseconds}ms');
 
-        final savedToken =
-            await StorageService.getToken();
-
-        debugPrint(
-          "========== TOKEN CHECK ==========",
-        );
-
-        debugPrint(
-          "TOKEN RECEIVED: ${token.isNotEmpty}",
-        );
-
-        debugPrint(
-          "TOKEN SAVED: "
-          "${savedToken != null && savedToken.isNotEmpty}",
-        );
-
-        debugPrint(
-          "TOKEN LENGTH: ${savedToken?.length ?? 0}",
-        );
-
-        // ======================================================
-        // USER MODEL
-        // ======================================================
-
-        if (admin != null) {
+        if (adminMap != null) {
           try {
-            user.value =
-                UserModel.fromJson(admin);
+            user.value = UserModel.fromJson(adminMap);
           } catch (e) {
-            debugPrint(
-              "USER MODEL PARSE ERROR: $e",
-            );
+            _log('user model parse error: $e');
           }
         }
 
-        // ======================================================
-        // SUCCESS MESSAGE
-        // ======================================================
-
-        Get.snackbar(
-          "Success",
-          response.data["message"]?.toString() ??
-              "Login successful",
-          snackPosition: SnackPosition.BOTTOM,
-        );
-
-        // ======================================================
-        // DASHBOARD
-        // ======================================================
-
-        Get.offAllNamed("/dashboard");
-
+        // Go straight to dashboard (no success snackbar / extra storage read).
+        Get.offAllNamed('/dashboard');
         return;
       }
 
-      // ========================================================
-      // LOGIN FAILED
-      // ========================================================
-
-      Get.snackbar(
-        "Login Failed",
-        response.data["message"]?.toString() ??
-            "Invalid username or password",
-        snackPosition: SnackPosition.BOTTOM,
+      _error(
+        'Login Failed',
+        (data is Map ? data['message']?.toString() : null) ??
+            'Invalid username or password',
       );
     } on DioException catch (e) {
-      debugPrint(
-        "========== LOGIN ERROR ==========",
-      );
+      _log('login error ${e.response?.statusCode} '
+          '${e.requestOptions.uri} after ${sw.elapsedMilliseconds}ms');
 
-      debugPrint(
-        "STATUS CODE: ${e.response?.statusCode}",
-      );
+      String message = 'Something went wrong';
 
-      debugPrint(
-        "RESPONSE DATA: ${e.response?.data}",
-      );
-
-      debugPrint(
-        "REQUEST URL: ${e.requestOptions.uri}",
-      );
-
-      debugPrint(
-        "REQUEST METHOD: ${e.requestOptions.method}",
-      );
-
-      debugPrint(
-        "REQUEST DATA: ${e.requestOptions.data}",
-      );
-
-      String message =
-          "Something went wrong";
-
-      if (e.response?.data is Map) {
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout) {
+        message = 'Server is taking too long. Please try again.';
+      } else if (e.type == DioExceptionType.connectionError) {
+        message = 'No internet connection.';
+      } else if (e.response?.data is Map) {
         message =
-            e.response?.data["message"]?.toString() ??
-                "Login failed";
+            e.response?.data['message']?.toString() ?? 'Login failed';
       } else if (e.response?.statusCode != null) {
-        message =
-            "Request failed "
-            "(${e.response?.statusCode})";
+        message = 'Request failed (${e.response?.statusCode})';
       }
 
-      Get.snackbar(
-        "Login Failed",
-        message,
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      _error('Login Failed', message);
     } catch (e) {
-      debugPrint(
-        "UNKNOWN LOGIN ERROR: $e",
-      );
-
-      Get.snackbar(
-        "Error",
-        "Something went wrong. Please try again.",
-        snackPosition: SnackPosition.BOTTOM,
-      );
+      _log('unknown login error: $e');
+      _error('Error', 'Something went wrong. Please try again.');
     } finally {
       isLoading.value = false;
     }
@@ -246,32 +133,21 @@ class AuthController extends GetxController {
   // ============================================================
 
   Future<void> logout() async {
-  try {
-    await StorageService.logout();
-
-    user.value = null;
-
-    debugPrint("LOGOUT SUCCESS");
-    debugPrint("TOKEN CLEARED");
-
-    Get.offAllNamed("/login");
-  } catch (e) {
-    debugPrint("LOGOUT ERROR: $e");
-
-    Get.snackbar(
-      "Error",
-      "Unable to logout",
-      snackPosition: SnackPosition.BOTTOM,
-    );
+    try {
+      await StorageService.logout();
+      user.value = null;
+      Get.offAllNamed('/login');
+    } catch (e) {
+      _log('logout error: $e');
+      _error('Error', 'Unable to logout');
+    }
   }
-}
 
   // ============================================================
   // PASSWORD VISIBILITY
   // ============================================================
 
   void togglePasswordVisibility() {
-    isPasswordVisible.value =
-        !isPasswordVisible.value;
+    isPasswordVisible.value = !isPasswordVisible.value;
   }
 }

@@ -18,6 +18,8 @@ class EnrollmentModel {
   final String? startDate;
   final String? status;
 
+  final String? nomineeName;
+
   EnrollmentModel({
     this.id,
     this.customerId,
@@ -33,17 +35,13 @@ class EnrollmentModel {
     this.weeks,
     this.startDate,
     this.status,
+    this.nomineeName,
   });
 
   factory EnrollmentModel.fromJson(Map<String, dynamic> json) {
     // ------------------------------------------------------------
     // Safe Integer Conversion
-    // Handles:
-    //   10
-    //   10.0
-    //   "10"
-    //   "10.0"
-    //   null
+    // Handles: 10, 10.0, "10", "10.0", null
     // ------------------------------------------------------------
     int? toInt(dynamic value) {
       if (value == null) return null;
@@ -61,12 +59,7 @@ class EnrollmentModel {
 
     // ------------------------------------------------------------
     // Safe Double Conversion
-    // Handles:
-    //   10000
-    //   10000.0
-    //   "10000"
-    //   "10000.00"
-    //   null
+    // Handles: 10000, 10000.0, "10000", "10000.00", null
     // ------------------------------------------------------------
     double? toDouble(dynamic value) {
       if (value == null) return null;
@@ -88,6 +81,17 @@ class EnrollmentModel {
     String? toStringValue(dynamic value) {
       if (value == null) return null;
       return value.toString();
+    }
+
+    // ------------------------------------------------------------
+    // Nominee: empty / whitespace-only string -> null
+    // ------------------------------------------------------------
+    String? toNominee(dynamic value) {
+      if (value == null) return null;
+
+      final text = value.toString().trim();
+
+      return text.isEmpty ? null : text;
     }
 
     return EnrollmentModel(
@@ -140,12 +144,15 @@ class EnrollmentModel {
       status: toStringValue(
         json['status'],
       ),
+
+      nomineeName: toNominee(
+        json['nominee_name'] ?? json['nomineeName'],
+      ),
     );
   }
 
   // ------------------------------------------------------------
   // Optional: Convert model back to JSON
-  // Useful for debugging / editing / API requests later
   // ------------------------------------------------------------
   Map<String, dynamic> toJson() {
     return {
@@ -163,6 +170,7 @@ class EnrollmentModel {
       'weeks': weeks,
       'start_date': startDate,
       'status': status,
+      'nominee_name': nomineeName,
     };
   }
 }

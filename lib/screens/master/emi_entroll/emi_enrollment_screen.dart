@@ -1,182 +1,269 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+
 import 'package:sri_murugan_chits/screens/master/emi_entroll/emi_enrollment_controller.dart';
 import 'package:sri_murugan_chits/screens/master/emi_entroll/scheme_picker_sheet.dart';
 import 'package:sri_murugan_chits/screens/master/emi_entroll/customer_picker_sheet.dart';
+
 import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
 import 'package:sri_murugan_chits/utils/global/app_text_style.dart';
 
-
-class AddEnrollmentScreen extends StatelessWidget {
+class AddEnrollmentScreen extends StatefulWidget {
   const AddEnrollmentScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final controller = Get.put(EmiEnrollmentController());
+  State<AddEnrollmentScreen> createState() => _AddEnrollmentScreenState();
+}
 
+class _AddEnrollmentScreenState extends State<AddEnrollmentScreen> {
+  late final EmiEnrollmentController controller;
+
+  /// Double tap pannina sheet rendu thadava open aagaama thadukka
+  bool _pickerOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    // List screen-la already create aagi iruntha adhaiye use pannum.
+    // Illaina API call illaama (autoLoad: false) create pannum.
+    controller = Get.isRegistered<EmiEnrollmentController>()
+        ? Get.find<EmiEnrollmentController>()
+        : Get.put(EmiEnrollmentController(autoLoad: false));
+  }
+
+  Future<void> _openPicker<T>(
+    Future<T?> Function() open,
+    void Function(T value) onPicked,
+  ) async {
+    if (_pickerOpen) return;
+    _pickerOpen = true;
+
+    try {
+      final picked = await open();
+      if (picked != null) onPicked(picked);
+    } finally {
+      _pickerOpen = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.scaffold,
       appBar: AppBar(
         backgroundColor: AppColors.primary,
         foregroundColor: AppColors.black,
-        title: const Text('New Enrollment', style: AppTextStyle.heading),
+        title: const Text(
+          'New Enrollment',
+          style: AppTextStyle.heading,
+        ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Customer', style: AppTextStyle.semiBold),
-            const SizedBox(height: 6),
-            Obx(() {
-              final customer = controller.selectedCustomer.value;
-              return _PickerTile(
-                icon: Icons.person_outline,
-                text: customer?.name ?? 'Tap to select customer',
-                isPlaceholder: customer == null,
-                onTap: () async {
-                  final picked = await showCustomerPicker(context);
-                  if (picked != null) controller.pickCustomer(picked);
-                },
-              );
-            }),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Customer', style: AppTextStyle.semiBold),
+              const SizedBox(height: 6),
 
-            const SizedBox(height: 18),
-            const Text('Scheme', style: AppTextStyle.semiBold),
-            const SizedBox(height: 6),
-            Obx(() {
-              final scheme = controller.selectedScheme.value;
-              return _PickerTile(
-                icon: Icons.account_balance_wallet_outlined,
-                text: scheme?.name ?? 'Tap to select scheme',
-                isPlaceholder: scheme == null,
-                onTap: () async {
-                  final picked = await showSchemePicker(context);
-                  if (picked != null) controller.pickScheme(picked);
-                },
-              );
-            }),
+              Obx(() {
+                final customer = controller.selectedCustomer.value;
 
-            const SizedBox(height: 18),
-            TextField(
-              controller: controller.amountController,
-              style: AppTextStyle.regular,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: _inputDecoration('Requested Amount',
-                  icon: Icons.currency_rupee),
-            ),
+                return _PickerTile(
+                  icon: Icons.person_outline,
+                  text: customer?.name ?? 'Tap to select customer',
+                  isPlaceholder: customer == null,
+                  onTap: () => _openPicker(
+                    () => showCustomerPicker(context),
+                    controller.pickCustomer,
+                  ),
+                );
+              }),
 
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller.weeksController,
-              style: AppTextStyle.regular,
-              keyboardType: TextInputType.number,
-              decoration:
-                  _inputDecoration('Weeks', icon: Icons.calendar_month),
-            ),
+              const SizedBox(height: 18),
 
-            const SizedBox(height: 12),
-            Obx(() {
-              return DropdownButtonFormField<String>(
-                initialValue: controller.selectedCommissionType.value,
+              const Text('Scheme', style: AppTextStyle.semiBold),
+              const SizedBox(height: 6),
+
+              Obx(() {
+                final scheme = controller.selectedScheme.value;
+
+                return _PickerTile(
+                  icon: Icons.account_balance_wallet_outlined,
+                  text: scheme?.name ?? 'Tap to select scheme',
+                  isPlaceholder: scheme == null,
+                  onTap: () => _openPicker(
+                    () => showSchemePicker(context),
+                    controller.pickScheme,
+                  ),
+                );
+              }),
+
+              const SizedBox(height: 18),
+
+              TextField(
+                controller: controller.amountController,
                 style: AppTextStyle.regular,
-                decoration: _inputDecoration('Commission Type'),
-                items: const [
-                  DropdownMenuItem(
-                    value: 'percent',
-                    child: Text('Percentage', style: AppTextStyle.regular),
-                  ),
-                  DropdownMenuItem(
-                    value: 'fixed',
-                    child: Text('Fixed Amount', style: AppTextStyle.regular),
-                  ),
-                ],
-                onChanged: (v) {
-                  if (v != null) controller.selectedCommissionType.value = v;
-                },
-              );
-            }),
-
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller.commissionValueController,
-              style: AppTextStyle.regular,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration:
-                  _inputDecoration('Commission Value', icon: Icons.payments),
-            ),
-
-            const SizedBox(height: 12),
-            Obx(() {
-              return _PickerTile(
-                icon: Icons.date_range,
-                text: DateFormat('dd MMM yyyy')
-                    .format(controller.startDate.value),
-                showChevron: false,
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: controller.startDate.value,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2100),
-                  );
-                  if (picked != null) controller.startDate.value = picked;
-                },
-              );
-            }),
-
-            const SizedBox(height: 24),
-            Obx(() {
-              return SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    // AppTextStyle.button is white; on yellow it's unreadable,
-                    // so the button text is overridden to black below.
-                    foregroundColor: AppColors.black,
-                    disabledBackgroundColor:
-                        AppColors.primary.withOpacity(0.5),
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: controller.isSaving.value
-                      ? null
-                      : controller.createEnrollment,
-                  child: controller.isSaving.value
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.black,
-                          ),
-                        )
-                      : Text(
-                          'Enroll Customer',
-                          style: AppTextStyle.button
-                              .copyWith(color: AppColors.black),
-                        ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
                 ),
-              );
-            }),
-          ],
+                decoration: _inputDecoration(
+                  'Requested Amount',
+                  icon: Icons.currency_rupee,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              // NOMINEE NAME
+              TextField(
+                controller: controller.nomineeNameController,
+                style: AppTextStyle.regular,
+                textCapitalization: TextCapitalization.words,
+                keyboardType: TextInputType.name,
+                decoration: _inputDecoration(
+                  'Nominee Name',
+                  icon: Icons.person_outline,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              TextField(
+                controller: controller.weeksController,
+                style: AppTextStyle.regular,
+                keyboardType: TextInputType.number,
+                decoration: _inputDecoration(
+                  'Weeks',
+                  icon: Icons.calendar_month,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              Obx(() {
+                return DropdownButtonFormField<String>(
+                  value: controller.selectedCommissionType.value,
+                  style: AppTextStyle.regular,
+                  decoration: _inputDecoration('Commission Type'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'percent',
+                      child: Text('Percentage', style: AppTextStyle.regular),
+                    ),
+                    DropdownMenuItem(
+                      value: 'fixed',
+                      child: Text('Fixed Amount', style: AppTextStyle.regular),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      controller.selectedCommissionType.value = value;
+                    }
+                  },
+                );
+              }),
+
+              const SizedBox(height: 12),
+
+              TextField(
+                controller: controller.commissionValueController,
+                style: AppTextStyle.regular,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: _inputDecoration(
+                  'Commission Value',
+                  icon: Icons.payments,
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              Obx(() {
+                return _PickerTile(
+                  icon: Icons.date_range,
+                  text: DateFormat('dd MMM yyyy').format(
+                    controller.startDate.value,
+                  ),
+                  showChevron: false,
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: controller.startDate.value,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2100),
+                    );
+
+                    if (picked != null) {
+                      controller.startDate.value = picked;
+                    }
+                  },
+                );
+              }),
+
+              const SizedBox(height: 24),
+
+              Obx(() {
+                final saving = controller.isSaving.value;
+
+                return SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.black,
+                      disabledBackgroundColor:
+                          AppColors.primary.withOpacity(0.5),
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: saving ? null : controller.createEnrollment,
+                    child: saving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.black,
+                            ),
+                          )
+                        : Text(
+                            'Enroll Customer',
+                            style: AppTextStyle.button.copyWith(
+                              color: AppColors.black,
+                            ),
+                          ),
+                  ),
+                );
+              }),
+
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  static InputDecoration _inputDecoration(String label, {IconData? icon}) {
+  static InputDecoration _inputDecoration(
+    String label, {
+    IconData? icon,
+  }) {
     final border = OutlineInputBorder(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide(color: Colors.grey.shade300),
     );
+
     return InputDecoration(
       labelText: label,
       labelStyle: AppTextStyle.regular,
@@ -187,7 +274,10 @@ class AddEnrollmentScreen extends StatelessWidget {
       enabledBorder: border,
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: AppColors.black, width: 1.5),
+        borderSide: const BorderSide(
+          color: AppColors.black,
+          width: 1.5,
+        ),
       ),
     );
   }

@@ -1,78 +1,76 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
-
 import 'package:sri_murugan_chits/screens/home/home_controller.dart';
 import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
 import 'package:sri_murugan_chits/utils/global/app_text_style.dart';
 
+// Created ONCE. (It was created on every call, ~12 times per build,
+// and NumberFormat.currency with a locale is expensive.)
+final NumberFormat _currencyFormat = NumberFormat.currency(
+  locale: 'en_IN',
+  symbol: '₹',
+  decimalDigits: 0,
+);
+
+String _formatCurrency(double amount) => _currencyFormat.format(amount);
+
 /// ================================================================
 /// HOME SCREEN
-/// ----------------------------------------------------------------
-///   - Pull-to-refresh
-///   - Today's Collection summary (Diwali + EMI + Total)
-///   - Quick stats: Customers, Diwali Chits
-///   - Diwali Chit progress card
-///   - EMI progress card
-///   - Due & Overdue card
 /// ================================================================
 class HomeScreen extends GetView<HomeController> {
   const HomeScreen({super.key});
-
-  // ============================================================
-  // BUILD
-  // ============================================================
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.scaffold,
+      // ONE Obx for the whole body. All helper methods below are called
+      // inside this builder, so they are tracked automatically
+      // (the nested Obx widgets were not needed).
       body: Obx(() {
-        // --------------------------------------------------------
-        // INITIAL LOADING
-        // --------------------------------------------------------
+        final hasData = controller.data != null;
 
-        if (controller.isLoading.value && controller.data == null) {
+        if (controller.isLoading.value && !hasData) {
           return const Center(
             child: CircularProgressIndicator(color: AppColors.primary),
           );
         }
 
-        // --------------------------------------------------------
-        // ERROR STATE
-        // --------------------------------------------------------
-
-        if (controller.errorMessage.value.isNotEmpty &&
-            controller.data == null) {
+        if (controller.errorMessage.value.isNotEmpty && !hasData) {
           return _buildErrorState();
         }
-
-        // --------------------------------------------------------
-        // DASHBOARD CONTENT
-        // --------------------------------------------------------
 
         return RefreshIndicator(
           color: AppColors.primary,
           onRefresh: controller.refreshDashboard,
           child: ListView(
+            // Needed so pull-to-refresh works even when content is short.
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
               _buildTodayCollectionCard(),
-
               const SizedBox(height: 16),
-
               _buildQuickStatsRow(),
-
               const SizedBox(height: 16),
-
-              _buildDiwaliProgressCard(),
-
+              _buildProgressCard(
+                title: 'Diwali Chit Collection',
+                icon: Icons.card_giftcard_rounded,
+                accent: AppColors.gold,
+                totalAmount: controller.diwaliTotalAmount,
+                receivedAmount: controller.diwaliReceivedAmount,
+                pendingAmount: controller.diwaliPendingAmount,
+              ),
               const SizedBox(height: 16),
-
-              _buildEmiProgressCard(),
-
+              _buildProgressCard(
+                title: 'EMI Collection',
+                icon: Icons.account_balance_wallet_rounded,
+                accent: AppColors.blue,
+                totalAmount: controller.emiTotalAmount,
+                receivedAmount: controller.emiCollectedAmount,
+                pendingAmount: controller.emiPendingCollection,
+              ),
               const SizedBox(height: 16),
-
               _buildDueCard(),
             ],
           ),
@@ -97,9 +95,7 @@ class HomeScreen extends GetView<HomeController> {
               size: 44,
               color: AppColors.textGrey,
             ),
-
             const SizedBox(height: 12),
-
             Text(
               controller.errorMessage.value,
               textAlign: TextAlign.center,
@@ -107,11 +103,9 @@ class HomeScreen extends GetView<HomeController> {
                 color: AppColors.textGrey,
               ),
             ),
-
             const SizedBox(height: 16),
-
             ElevatedButton(
-              onPressed: controller.fetchDashboard,
+              onPressed: () => controller.fetchDashboard(),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppColors.primary,
                 foregroundColor: AppColors.black,
@@ -144,45 +138,33 @@ class HomeScreen extends GetView<HomeController> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text("TODAY'S COLLECTION", style: AppTextStyle.semiBoldSmall),
-
           const SizedBox(height: 6),
-
-          Obx(
-            () => Text(
-              _formatCurrency(controller.todayTotalCollection),
-              style: AppTextStyle.heading.copyWith(
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-              ),
+          Text(
+            _formatCurrency(controller.todayTotalCollection),
+            style: AppTextStyle.heading.copyWith(
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
             ),
           ),
-
           const SizedBox(height: 16),
-
           Row(
             children: [
               Expanded(
-                child: Obx(
-                  () => _todaySplitTile(
-                    label: 'Diwali',
-                    amount: controller.todayDiwaliCollection,
-                  ),
+                child: _todaySplitTile(
+                  label: 'Diwali',
+                  amount: controller.todayDiwaliCollection,
                 ),
               ),
-
               Container(
                 width: 1,
                 height: 32,
                 color: AppColors.white.withOpacity(0.24),
                 margin: const EdgeInsets.symmetric(horizontal: 12),
               ),
-
               Expanded(
-                child: Obx(
-                  () => _todaySplitTile(
-                    label: 'EMI',
-                    amount: controller.todayEmiCollection,
-                  ),
+                child: _todaySplitTile(
+                  label: 'EMI',
+                  amount: controller.todayEmiCollection,
                 ),
               ),
             ],
@@ -191,10 +173,6 @@ class HomeScreen extends GetView<HomeController> {
       ),
     );
   }
-
-  // ============================================================
-  // TODAY SPLIT TILE
-  // ============================================================
 
   Widget _todaySplitTile({required String label, required double amount}) {
     return Column(
@@ -206,9 +184,7 @@ class HomeScreen extends GetView<HomeController> {
             color: AppColors.black.withOpacity(0.54),
           ),
         ),
-
         const SizedBox(height: 2),
-
         Text(
           _formatCurrency(amount),
           style: AppTextStyle.semiBoldLarge.copyWith(fontSize: 15),
@@ -225,37 +201,27 @@ class HomeScreen extends GetView<HomeController> {
     return Row(
       children: [
         Expanded(
-          child: Obx(
-            () => _statCard(
-              icon: Icons.people_alt_rounded,
-              iconColor: AppColors.blue,
-              label: 'Customers',
-              value: '${controller.totalCustomers}',
-              onTap: () => Get.toNamed('/customer'),
-            ),
+          child: _statCard(
+            icon: Icons.people_alt_rounded,
+            iconColor: AppColors.blue,
+            label: 'Customers',
+            value: '${controller.totalCustomers}',
+            onTap: () => Get.toNamed('/customer'),
           ),
         ),
-
         const SizedBox(width: 12),
-
         Expanded(
-          child: Obx(
-            () => _statCard(
-              icon: Icons.card_giftcard_rounded,
-              iconColor: AppColors.gold,
-              label: 'Diwali Chits',
-              value: '${controller.totalDiwaliChits}',
-              onTap: () => Get.toNamed('/diwali-enrollments'),
-            ),
+          child: _statCard(
+            icon: Icons.card_giftcard_rounded,
+            iconColor: AppColors.gold,
+            label: 'Diwali Chits',
+            value: '${controller.totalDiwaliChits}',
+            onTap: () => Get.toNamed('/diwali-enrollments'),
           ),
         ),
       ],
     );
   }
-
-  // ============================================================
-  // STAT CARD
-  // ============================================================
 
   Widget _statCard({
     required IconData icon,
@@ -281,9 +247,7 @@ class HomeScreen extends GetView<HomeController> {
               ),
               child: Icon(icon, size: 18, color: iconColor),
             ),
-
             const SizedBox(height: 10),
-
             Text(
               value,
               style: AppTextStyle.heading.copyWith(
@@ -292,9 +256,7 @@ class HomeScreen extends GetView<HomeController> {
                 color: AppColors.textDark,
               ),
             ),
-
             const SizedBox(height: 2),
-
             Text(
               label,
               style: AppTextStyle.regularSmall.copyWith(
@@ -308,44 +270,10 @@ class HomeScreen extends GetView<HomeController> {
   }
 
   // ============================================================
-  // DIWALI PROGRESS CARD
+  // PROGRESS CARD (Diwali / EMI)
   // ============================================================
 
-  Widget _buildDiwaliProgressCard() {
-    return Obx(
-      () => _progressCard(
-        title: 'Diwali Chit Collection',
-        icon: Icons.card_giftcard_rounded,
-        accent: AppColors.gold,
-        totalAmount: controller.diwaliTotalAmount,
-        receivedAmount: controller.diwaliReceivedAmount,
-        pendingAmount: controller.diwaliPendingAmount,
-      ),
-    );
-  }
-
-  // ============================================================
-  // EMI PROGRESS CARD
-  // ============================================================
-
-  Widget _buildEmiProgressCard() {
-    return Obx(
-      () => _progressCard(
-        title: 'EMI Collection',
-        icon: Icons.account_balance_wallet_rounded,
-        accent: AppColors.blue,
-        totalAmount: controller.emiTotalAmount,
-        receivedAmount: controller.emiCollectedAmount,
-        pendingAmount: controller.emiPendingCollection,
-      ),
-    );
-  }
-
-  // ============================================================
-  // PROGRESS CARD
-  // ============================================================
-
-  Widget _progressCard({
+  Widget _buildProgressCard({
     required String title,
     required IconData icon,
     required Color accent,
@@ -375,9 +303,7 @@ class HomeScreen extends GetView<HomeController> {
                 ),
                 child: Icon(icon, size: 16, color: accent),
               ),
-
               const SizedBox(width: 10),
-
               Expanded(
                 child: Text(
                   title,
@@ -387,7 +313,6 @@ class HomeScreen extends GetView<HomeController> {
                   ),
                 ),
               ),
-
               Text(
                 _formatCurrency(totalAmount),
                 style: AppTextStyle.semiBold.copyWith(
@@ -397,9 +322,7 @@ class HomeScreen extends GetView<HomeController> {
               ),
             ],
           ),
-
           const SizedBox(height: 14),
-
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: LinearProgressIndicator(
@@ -409,9 +332,7 @@ class HomeScreen extends GetView<HomeController> {
               valueColor: AlwaysStoppedAnimation<Color>(accent),
             ),
           ),
-
           const SizedBox(height: 12),
-
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -420,7 +341,6 @@ class HomeScreen extends GetView<HomeController> {
                 amount: receivedAmount,
                 color: AppColors.green,
               ),
-
               _amountChip(
                 label: 'Pending',
                 amount: pendingAmount,
@@ -432,10 +352,6 @@ class HomeScreen extends GetView<HomeController> {
       ),
     );
   }
-
-  // ============================================================
-  // AMOUNT CHIP
-  // ============================================================
 
   Widget _amountChip({
     required String label,
@@ -449,14 +365,11 @@ class HomeScreen extends GetView<HomeController> {
           height: 7,
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-
         const SizedBox(width: 6),
-
         Text(
           '$label  ',
           style: AppTextStyle.regularSmall.copyWith(color: AppColors.textGrey),
         ),
-
         Text(
           _formatCurrency(amount),
           style: AppTextStyle.semiBoldSmall.copyWith(
@@ -487,9 +400,7 @@ class HomeScreen extends GetView<HomeController> {
                 size: 18,
                 color: AppColors.red,
               ),
-
               const SizedBox(width: 8),
-
               Text(
                 'Due & Overdue',
                 style: AppTextStyle.semiBold.copyWith(
@@ -499,36 +410,26 @@ class HomeScreen extends GetView<HomeController> {
               ),
             ],
           ),
-
           const SizedBox(height: 14),
-
           Row(
             children: [
               Expanded(
-                child: Obx(
-                  () => _dueTile(
-                    label: "Today's Due",
-                    value: _formatCurrency(controller.todayDue),
-                  ),
+                child: _dueTile(
+                  label: "Today's Due",
+                  value: _formatCurrency(controller.todayDue),
                 ),
               ),
-
               Expanded(
-                child: Obx(
-                  () => _dueTile(
-                    label: 'Overdue',
-                    value: _formatCurrency(controller.overdueAmount),
-                    valueColor: AppColors.red,
-                  ),
+                child: _dueTile(
+                  label: 'Overdue',
+                  value: _formatCurrency(controller.overdueAmount),
+                  valueColor: AppColors.red,
                 ),
               ),
-
               Expanded(
-                child: Obx(
-                  () => _dueTile(
-                    label: 'Customers',
-                    value: '${controller.pendingCustomers}',
-                  ),
+                child: _dueTile(
+                  label: 'Customers',
+                  value: '${controller.pendingCustomers}',
                 ),
               ),
             ],
@@ -537,10 +438,6 @@ class HomeScreen extends GetView<HomeController> {
       ),
     );
   }
-
-  // ============================================================
-  // DUE TILE
-  // ============================================================
 
   Widget _dueTile({
     required String label,
@@ -557,9 +454,7 @@ class HomeScreen extends GetView<HomeController> {
             fontSize: 11.5,
           ),
         ),
-
         const SizedBox(height: 4),
-
         Text(
           value,
           style: AppTextStyle.semiBold.copyWith(
@@ -576,7 +471,6 @@ class HomeScreen extends GetView<HomeController> {
   // HELPERS
   // ============================================================
 
-  /// Shared white card decoration (stat card, progress card, due card)
   static BoxDecoration _cardDecoration({double radius = 16}) {
     return BoxDecoration(
       color: AppColors.white,
@@ -589,15 +483,5 @@ class HomeScreen extends GetView<HomeController> {
         ),
       ],
     );
-  }
-
-  static String _formatCurrency(double amount) {
-    final formatter = NumberFormat.currency(
-      locale: 'en_IN',
-      symbol: '₹',
-      decimalDigits: 0,
-    );
-
-    return formatter.format(amount);
   }
 }

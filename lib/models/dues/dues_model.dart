@@ -55,7 +55,12 @@ class DuesModel {
       customerPhone:
           json['customer_phone']?.toString() ?? '',
       type: 'Diwali',
-      schemeName: 'Diwali Chit',
+     schemeName: (json['scheme_name'] ??
+            json['emi_scheme_name'] ??
+            json['plan_name'] ??
+            json['scheme'] ??
+            'EMI')
+        .toString(),
       weekNo: _toInt(json['week_number']),
       dueDate: json['due_date']?.toString(),
       amount: amount,
