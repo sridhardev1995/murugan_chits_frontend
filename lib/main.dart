@@ -5,16 +5,24 @@ import 'package:hive_flutter/adapters.dart';
 
 import 'package:sri_murugan_chits/routes/app_pages.dart';
 import 'package:sri_murugan_chits/screens/auth/auth_controller.dart';
-import 'package:sri_murugan_chits/screens/collections/collection_controller.dart';
+import 'package:sri_murugan_chits/services/api/api_servies.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   await Hive.initFlutter();
 
+  // Permanent API Service
+  Get.put<ApiService>(
+    ApiService(),
+    permanent: true,
+  );
+
   // Permanent Controllers
-  Get.put(AuthController(), permanent: true);
-  // Get.put(CollectionController(), permanent: true);
+  Get.put(
+    AuthController(),
+    permanent: true,
+  );
 
   runApp(const MyApp());
 }

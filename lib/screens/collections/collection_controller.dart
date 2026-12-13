@@ -152,16 +152,28 @@ class CollectionController extends GetxController {
 
   bool get isSearching => searchQuery.value.isNotEmpty;
 
-  List<CollectionGroup> _applySearch(List<CollectionGroup> groups) {
-    final query = searchQuery.value;
 
-    if (query.isEmpty) return groups;
+List<CollectionGroup> _applySearch(List<CollectionGroup> groups) {
+  final query = searchQuery.value;
 
+  List<CollectionGroup> result;
+
+  if (query.isEmpty) {
+    result = groups.toList();
+  } else {
     final tokens =
         query.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
 
-    return groups.where((g) => g.matches(tokens)).toList();
+    result = groups.where((g) => g.matches(tokens)).toList();
   }
+
+  // Highest total pending balance first.
+  result.sort(
+    (a, b) => b.totalBalance.compareTo(a.totalBalance),
+  );
+
+  return result;
+}
 
   /// Today-due groups after search (used for the tab count).
   List<CollectionGroup> get visibleTodayGroups => _applySearch(todayGroups);
@@ -172,9 +184,14 @@ class CollectionController extends GetxController {
 
   /// Groups of the current tab after applying the search query.
   /// Read this inside an Obx - it observes tab, groups and query.
-  List<CollectionGroup> get filteredGroups {
-    return selectedTab.value == 0 ? visibleTodayGroups : visibleOverdueGroups;
-  }
+
+/// Groups of the current tab after applying search and sorting.
+List<CollectionGroup> get filteredGroups {
+  return selectedTab.value == 0
+      ? visibleTodayGroups
+      : visibleOverdueGroups;
+}
+
 
   /// Groups of the current tab before search.
   List<CollectionGroup> get currentGroups {

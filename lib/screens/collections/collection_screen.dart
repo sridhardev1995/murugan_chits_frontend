@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
+import 'package:sri_murugan_chits/screens/master/diwali_entrollment/diwali_enrollment_binding.dart';
+import 'package:sri_murugan_chits/screens/master/diwali_entrollment/diwali_enrollment_controller.dart';
+import 'package:sri_murugan_chits/screens/master/diwali_entrollment/diwali_enrollment_detail_view.dart';
+import 'package:sri_murugan_chits/services/repositary/customer/customer_repositary.dart';
+import 'package:sri_murugan_chits/services/repositary/diwali_enrollment/diwali_enrollment_repositary.dart';
+import 'package:sri_murugan_chits/services/repositary/diwali_scheme/diwali_scheme_repo.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'collection_controller.dart';
@@ -354,180 +360,190 @@ class DiwaliCollecion extends GetView<CollectionController> {
 
     final phone = first.customerPhone.trim();
 
-    return Container(
-      key: ValueKey(group.enrollmentId),
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.black.withOpacity(0.04),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ==================================================
-            // CUSTOMER
-            // ==================================================
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  height: 46,
-                  width: 46,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(0.18),
-                    borderRadius: BorderRadius.circular(14),
+    return GestureDetector(
+   onTap: () async {
+  await Get.to(
+    () => DiwaliEnrollmentDetailView(
+      enrollmentId: first.enrollmentId,
+    ),
+    binding: DiwaliEnrollmentBinding(),
+  );
+},
+      child: Container(
+        key: ValueKey(group.enrollmentId),
+        margin: const EdgeInsets.only(bottom: 12),
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.black.withOpacity(0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ==================================================
+              // CUSTOMER
+              // ==================================================
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: 46,
+                    width: 46,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.person_outline,
+                      color: AppColors.black,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.person_outline,
-                    color: AppColors.black,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        first.customerName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.semiBoldLarge,
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.phone_outlined,
-                            size: 14,
-                            color: AppColors.black.withOpacity(0.55),
-                          ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: () => _callCustomer(phone),
-                            borderRadius: BorderRadius.circular(4),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Text(
-                                phone.isEmpty
-                                    ? 'Mobile number unavailable'
-                                    : phone,
-                                style: AppTextStyle.regularSmall.copyWith(
-                                  color: Colors.blue.shade700,
-                                  decoration: phone.isEmpty
-                                      ? TextDecoration.none
-                                      : TextDecoration.underline,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          first.customerName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.semiBoldLarge,
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.phone_outlined,
+                              size: 14,
+                              color: AppColors.black.withOpacity(0.55),
+                            ),
+                            const SizedBox(width: 4),
+                            InkWell(
+                              onTap: () => _callCustomer(phone),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Text(
+                                  phone.isEmpty
+                                      ? 'Mobile number unavailable'
+                                      : phone,
+                                  style: AppTextStyle.regularSmall.copyWith(
+                                    color: Colors.blue.shade700,
+                                    decoration: phone.isEmpty
+                                        ? TextDecoration.none
+                                        : TextDecoration.underline,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  _statusBadge(
+                    items.length > 1
+                        ? '${items.length} weeks'
+                        : _statusText(first),
+                  ),
+                ],
+              ),
+      
+              const SizedBox(height: 14),
+      
+              // ==================================================
+              // TOTAL BALANCE (more than one week)
+              // ==================================================
+              if (items.length > 1) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Total Balance (${pending.length} weeks)',
+                          style: AppTextStyle.semiBold,
+                        ),
+                      ),
+                      Text(
+                        _money(totalBalance),
+                        style: AppTextStyle.semiBoldLarge,
                       ),
                     ],
                   ),
                 ),
-                _statusBadge(
-                  items.length > 1
-                      ? '${items.length} weeks'
-                      : _statusText(first),
-                ),
+                const SizedBox(height: 12),
               ],
-            ),
-
-            const SizedBox(height: 14),
-
-            // ==================================================
-            // TOTAL BALANCE (more than one week)
-            // ==================================================
-            if (items.length > 1) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
+      
+              // ==================================================
+              // WEEK ROWS
+              // ==================================================
+              ...items.map(_weekRow),
+      
+              // ==================================================
+              // CALL + ONE WHATSAPP REMINDER FOR ALL PENDING WEEKS
+              // ==================================================
+              if (pending.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'Total Balance (${pending.length} weeks)',
-                        style: AppTextStyle.semiBold,
+                      child: OutlinedButton.icon(
+                        onPressed:
+                            phone.isEmpty ? null : () => _callCustomer(phone),
+                        icon: const Icon(Icons.call_outlined, size: 18),
+                        label: const Text('Call'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.blue.shade700,
+                          side: BorderSide(color: Colors.blue.shade200),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
                       ),
                     ),
-                    Text(
-                      _money(totalBalance),
-                      style: AppTextStyle.semiBoldLarge,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: OutlinedButton.icon(
+                        onPressed: phone.isEmpty
+                            ? null
+                            : () => _showWhatsAppReminder(pending),
+                        icon: const Icon(Icons.chat_outlined, size: 18),
+                        label: Text(
+                          pending.length > 1
+                              ? 'WhatsApp (${pending.length} weeks)'
+                              : 'WhatsApp Reminder',
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFF168A48),
+                          side: const BorderSide(color: Color(0xFF168A48)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 12),
+              ],
             ],
-
-            // ==================================================
-            // WEEK ROWS
-            // ==================================================
-            ...items.map(_weekRow),
-
-            // ==================================================
-            // CALL + ONE WHATSAPP REMINDER FOR ALL PENDING WEEKS
-            // ==================================================
-            if (pending.isNotEmpty) ...[
-              const SizedBox(height: 2),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed:
-                          phone.isEmpty ? null : () => _callCustomer(phone),
-                      icon: const Icon(Icons.call_outlined, size: 18),
-                      label: const Text('Call'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.blue.shade700,
-                        side: BorderSide(color: Colors.blue.shade200),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: OutlinedButton.icon(
-                      onPressed: phone.isEmpty
-                          ? null
-                          : () => _showWhatsAppReminder(pending),
-                      icon: const Icon(Icons.chat_outlined, size: 18),
-                      label: Text(
-                        pending.length > 1
-                            ? 'WhatsApp (${pending.length} weeks)'
-                            : 'WhatsApp Reminder',
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF168A48),
-                        side: const BorderSide(color: Color(0xFF168A48)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );

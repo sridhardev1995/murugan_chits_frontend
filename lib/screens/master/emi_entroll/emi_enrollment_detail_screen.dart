@@ -36,6 +36,19 @@ class EmiEnrollmentDetailScreen extends StatefulWidget {
 class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
   late final EmiEnrollmentController controller;
 
+  // ==============================================================
+  // BULK COLLECTION STATE
+  // ==============================================================
+
+  /// true while the user is picking multiple weeks
+  final RxBool _selectionMode = false.obs;
+
+  /// selected installment IDs
+  final RxSet<int> _selectedIds = <int>{}.obs;
+
+  /// Cash / UPI (backend supports only these for bulk)
+  final RxString _bulkPaymentMode = 'Cash'.obs;
+
   @override
   void initState() {
     super.initState();
@@ -60,6 +73,10 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
         foregroundColor: AppColors.black,
         elevation: 0,
       ),
+
+      // BULK COLLECT BAR (visible only in selection mode)
+      bottomNavigationBar: _buildBulkBar(),
+
       body: Obx(() {
         if (controller.isDetailLoading.value) {
           return const Center(child: CircularProgressIndicator());
@@ -131,7 +148,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
               const SizedBox(height: 14),
 
               // EMI WEEKLY SCHEDULE
-              _buildEmiSchedule(),
+              _buildEmiSchedule(enrollment),
 
               const SizedBox(height: 14),
 
@@ -143,6 +160,268 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
           ),
         );
       }),
+    );
+  }
+
+  // ==============================================================
+  // BULK: HELPERS
+  // ==============================================================
+
+  bool _isEnrollmentActive(EnrollmentModel enrollment) {
+    final status = enrollment.status ?? '';
+    return status != 'Closed' && status != 'Cancelled';
+  }
+
+  /// Installments that can still be collected
+  List<EmiInstallmentModel> _pendingInstallments() {
+    return controller.installments
+        .where((e) => e.id != null && e.balance > 0)
+        .toList();
+  }
+
+  /// Currently selected installments (sorted by week)
+  List<EmiInstallmentModel> _selectedInstallments() {
+    final list = controller.installments
+        .where(
+          (e) =>
+              e.id != null && e.balance > 0 && _selectedIds.contains(e.id),
+        )
+        .toList();
+
+    list.sort((a, b) => (a.weekNo ?? 0).compareTo(b.weekNo ?? 0));
+
+    return list;
+  }
+
+  double _selectedTotal() {
+    return _selectedInstallments().fold<double>(
+      0,
+      (sum, item) => sum + item.balance,
+    );
+  }
+
+  void _enterSelectionMode() {
+    _selectedIds.clear();
+    _bulkPaymentMode.value = 'Cash';
+    _selectionMode.value = true;
+  }
+
+  void _exitSelectionMode() {
+    _selectedIds.clear();
+    _selectionMode.value = false;
+  }
+
+  void _toggleSelection(EmiInstallmentModel emi) {
+    final id = emi.id;
+    if (id == null || emi.balance <= 0) return;
+
+    if (_selectedIds.contains(id)) {
+      _selectedIds.remove(id);
+    } else {
+      _selectedIds.add(id);
+    }
+  }
+
+  void _selectAllPending() {
+    final pending = _pendingInstallments();
+
+    if (pending.isNotEmpty && _selectedIds.length == pending.length) {
+      // everything already selected -> clear
+      _selectedIds.clear();
+      return;
+    }
+
+    _selectedIds
+      ..clear()
+      ..addAll(pending.map((e) => e.id!));
+  }
+
+  // ==============================================================
+  // BULK: SUBMIT
+  // ==============================================================
+
+  Future<void> _submitBulk() async {
+    if (controller.isPaymentLoading.value) return;
+
+    final selected = _selectedInstallments();
+
+    if (selected.isEmpty) {
+      Get.snackbar(
+        'Bulk Collect',
+        'Select at least one EMI week',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return;
+    }
+
+    final confirmed = await Get.dialog<bool>(
+      _BulkConfirmDialog(
+        installments: selected,
+        paymentMode: _bulkPaymentMode.value,
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final success = await controller.bulkCollectEmis(
+      enrollmentId: widget.enrollmentId,
+      selectedInstallments: selected,
+      paymentMode: _bulkPaymentMode.value,
+    );
+
+    if (success) {
+      _exitSelectionMode();
+    }
+  }
+
+  // ==============================================================
+  // BULK: BOTTOM BAR
+  // ==============================================================
+
+  Widget _buildBulkBar() {
+    return Obx(() {
+      if (!_selectionMode.value) {
+        return const SizedBox.shrink();
+      }
+
+      // touch observables so the bar rebuilds
+      final count = _selectedIds.length;
+      final mode = _bulkPaymentMode.value;
+      final loading = controller.isPaymentLoading.value;
+
+      // also rebuilds when the schedule changes
+      controller.installments.length;
+
+      final selected = _selectedInstallments();
+      final total = _selectedTotal();
+
+      return Container(
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.10),
+              blurRadius: 12,
+              offset: const Offset(0, -3),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // COUNT + TOTAL
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$count week${count == 1 ? '' : 's'} selected',
+                            style: AppTextStyle.regularSmall.copyWith(
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _money(total),
+                            style: AppTextStyle.semiBoldLarge,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (selected.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          selected
+                              .map((e) => 'W${e.weekNo ?? '-'}')
+                              .join(', '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: AppTextStyle.regularSmall.copyWith(
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+
+                const SizedBox(height: 10),
+
+                // PAYMENT MODE + COLLECT
+                Row(
+                  children: [
+                    _bulkModeChip('Cash', Icons.money, mode == 'Cash'),
+                    const SizedBox(width: 8),
+                    _bulkModeChip('UPI', Icons.phone_android, mode == 'UPI'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: (loading || count == 0) ? null : _submitBulk,
+                        icon: loading
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.payments_outlined, size: 18),
+                        label: const Text('Collect'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.black,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _bulkModeChip(String title, IconData icon, bool selected) {
+    return InkWell(
+      onTap: () => _bulkPaymentMode.value = title,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? AppColors.primary.withOpacity(0.18)
+              : Colors.grey.shade50,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? AppColors.primary : Colors.grey.shade300,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? const Color(0xFF8A7B00) : Colors.grey.shade600,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              title,
+              style: AppTextStyle.semiBoldSmall.copyWith(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -184,7 +463,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
               color: Colors.white.withOpacity(0.20),
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.person, color:AppColors.black, size: 30),
+            child: const Icon(Icons.person, color: AppColors.black, size: 30),
           ),
           const SizedBox(width: 14),
           Expanded(
@@ -193,13 +472,13 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
               children: [
                 Text(
                   enrollment.customerName ?? 'Unknown Customer',
-                  style: AppTextStyle.heading.copyWith(color:AppColors.black),
+                  style: AppTextStyle.heading.copyWith(color: AppColors.black),
                 ),
                 const SizedBox(height: 5),
                 Text(
                   enrollment.customerPhone ?? '',
                   style: AppTextStyle.regularSmall.copyWith(
-                    color:AppColors.black,
+                    color: AppColors.black,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -215,7 +494,7 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
                   child: Text(
                     enrollment.status ?? 'Unknown',
                     style: AppTextStyle.semiBoldSmall.copyWith(
-                      color:AppColors.black,
+                      color: AppColors.black,
                     ),
                   ),
                 ),
@@ -543,9 +822,15 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
   // EMI SCHEDULE
   // ==============================================================
 
-  Widget _buildEmiSchedule() {
+  Widget _buildEmiSchedule(EnrollmentModel enrollment) {
     return Obx(() {
       final installments = controller.installments;
+      final selecting = _selectionMode.value;
+      final active = _isEnrollmentActive(enrollment);
+      final hasPending = installments.any((e) => e.id != null && e.balance > 0);
+
+      // touch the set so this Obx rebuilds on selection changes
+      final selectedCount = _selectedIds.length;
 
       return _buildSectionCard(
         title: 'EMI Weekly Schedule',
@@ -564,10 +849,83 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
                 ),
               )
             : Column(
-                children: installments.map(_buildInstallmentCard).toList(),
+                children: [
+                  // BULK COLLECT TOOLBAR
+                  if (active && hasPending)
+                    selecting
+                        ? _buildSelectionToolbar(selectedCount)
+                        : _buildBulkStartButton(),
+
+                  ...installments.map(_buildInstallmentCard),
+                ],
               ),
       );
     });
+  }
+
+  // ==============================================================
+  // BULK: START BUTTON
+  // ==============================================================
+
+  Widget _buildBulkStartButton() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: controller.isPaymentLoading.value
+              ? null
+              : _enterSelectionMode,
+          icon: const Icon(Icons.checklist_rounded, size: 20),
+          label: const Text('Bulk Collect (Multiple Weeks)'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: AppColors.black,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ==============================================================
+  // BULK: SELECTION TOOLBAR
+  // ==============================================================
+
+  Widget _buildSelectionToolbar(int selectedCount) {
+    final pendingCount = _pendingInstallments().length;
+    final allSelected = pendingCount > 0 && selectedCount == pendingCount;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.primary.withOpacity(0.5)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Select weeks to collect',
+              style: AppTextStyle.semiBoldSmall,
+            ),
+          ),
+          TextButton(
+            onPressed: _selectAllPending,
+            child: Text(allSelected ? 'Clear' : 'Select All'),
+          ),
+          TextButton(
+            onPressed: _exitSelectionMode,
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: Color(0xFFC62828)),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   // ==============================================================
@@ -579,22 +937,46 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
     final paid = emi.paidAmount ?? 0;
     final balance = emi.balance;
 
-    return Container(
+    final selecting = _selectionMode.value;
+    final selectable = balance > 0 && emi.id != null;
+    final selected = emi.id != null && _selectedIds.contains(emi.id);
+
+    final Color borderColor = selected
+        ? AppColors.primary
+        : (emi.overdue && !emi.isPaid
+              ? const Color(0xFFFFCDD2)
+              : const Color(0xFFE5E7EB));
+
+    final card = Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: selected
+            ? AppColors.primary.withOpacity(0.08)
+            : AppColors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: emi.overdue && !emi.isPaid
-              ? const Color(0xFFFFCDD2)
-              : const Color(0xFFE5E7EB),
-        ),
+        border: Border.all(color: borderColor, width: selected ? 1.6 : 1),
       ),
       child: Column(
         children: [
           Row(
             children: [
+              // CHECKBOX (selection mode only)
+              if (selecting) ...[
+                SizedBox(
+                  width: 28,
+                  child: Checkbox(
+                    value: selected,
+                    activeColor: AppColors.primary,
+                    checkColor: AppColors.black,
+                    onChanged: selectable
+                        ? (_) => _toggleSelection(emi)
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+
               Container(
                 width: 42,
                 height: 42,
@@ -643,69 +1025,86 @@ class _EmiEnrollmentDetailScreenState extends State<EmiEnrollmentDetailScreen> {
             ],
           ),
 
-          // PAYMENT BUTTONS
-          if (balance > 0) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: controller.isPaymentLoading.value
-                          ? null
-                          : () => _showCollectDialog(emi),
-                      icon: const Icon(Icons.payments_outlined, size: 18),
-                      label: const Text('Collect'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: AppColors.black,
+          // ACTION BUTTONS (hidden while selecting)
+          if (!selecting) ...[
+            if (balance > 0) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: controller.isPaymentLoading.value
+                            ? null
+                            : () => _showCollectDialog(emi),
+                        icon: const Icon(Icons.payments_outlined, size: 18),
+                        label: const Text('Collect'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: AppColors.black,
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () {
+                        _showInstallmentHistory(emi);
+                      },
+                      child: const Icon(Icons.history, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+
+              // WHATSAPP REMINDER
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showWhatsAppReminder(emi),
+                  icon: const Icon(Icons.chat_rounded, size: 18),
+                  label: const Text('WhatsApp Reminder'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF168A45),
+                    side: BorderSide(
+                      color: const Color(0xFF168A45).withOpacity(0.55),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  OutlinedButton(
+                ),
+              ),
+            ] else
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
                     onPressed: () {
                       _showInstallmentHistory(emi);
                     },
-                    child: const Icon(Icons.history, size: 20),
-                  ),
-                ],
-              ),
-            ),
-
-            // WHATSAPP REMINDER
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => _showWhatsAppReminder(emi),
-                icon: const Icon(Icons.chat_rounded, size: 18),
-                label: const Text('WhatsApp Reminder'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF168A45),
-                  side: BorderSide(
-                    color: const Color(0xFF168A45).withOpacity(0.55),
+                    icon: const Icon(Icons.history),
+                    label: const Text('View Payment History'),
                   ),
                 ),
               ),
-            ),
-          ] else
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    _showInstallmentHistory(emi);
-                  },
-                  icon: const Icon(Icons.history),
-                  label: const Text('View Payment History'),
-                ),
-              ),
-            ),
+          ],
         ],
       ),
     );
+
+    // In selection mode: tap anywhere on a pending card to toggle it.
+    // Fully paid cards are dimmed and not selectable.
+    if (selecting) {
+      return Opacity(
+        opacity: selectable ? 1 : 0.5,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: selectable ? () => _toggleSelection(emi) : null,
+          child: card,
+        ),
+      );
+    }
+
+    return card;
   }
 
   // ==============================================================
@@ -1123,8 +1522,12 @@ Sri Murugan Chit''';
     String? installmentLabel,
     String? paidAmount,
     String? paymentMode,
+    Map<String, String>? paymentBreakdown,
+    List<String>? coveredWeeks,
     String? paymentDate,
+    DateTime? paymentDateTime,
     String? remainingBalance,
+    String? phoneNumber,
   }) {
     Get.dialog(
       Dialog(
@@ -1138,12 +1541,16 @@ Sri Murugan Chit''';
                 receiptNumber: receiptNumber,
                 customerName: customerName,
                 customerCode: customerCode,
-                schemeName: 'EMI',
+                schemeType: 'EMI',
                 installmentLabel: installmentLabel,
                 paidAmount: paidAmount,
                 paymentMode: paymentMode,
+                paymentBreakdown: paymentBreakdown,
+                coveredWeeks: coveredWeeks,
                 paymentDate: paymentDate,
+                paymentDateTime: paymentDateTime,
                 remainingBalance: remainingBalance,
+                phoneNumber: phoneNumber,
               ),
               const SizedBox(height: 10),
               TextButton(
@@ -1157,6 +1564,78 @@ Sri Murugan Chit''';
           ),
         ),
       ),
+    );
+  }
+
+  // ==============================================================
+  // SHARE RECEIPT FROM HISTORY
+  //
+  // A bulk / split payment is stored as many rows with ONE receipt
+  // number. The backend sends receipt_total / receipt_weeks /
+  // receipt_modes, so the receipt shows ALL weeks and ALL modes.
+  // ==============================================================
+
+  void _shareHistoryReceipt(
+    EmiPaymentModel payment,
+    EmiInstallmentModel? installment,
+    String receiptLabel,
+  ) {
+    final enrollment = controller.selectedEnrollment.value;
+
+    // WEEKS covered by this receipt
+    final weekNumbers = (payment.receiptWeeks ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    final weekLabels = weekNumbers.isNotEmpty
+        ? weekNumbers.map((w) => 'Week $w').toList()
+        : [
+            installment != null
+                ? 'Week ${installment.weekNo ?? '-'}'
+                : 'EMI Payment',
+          ];
+
+    // MODES of this receipt -> {"Cash": 1000, "UPI": 800}
+    final modeTotals = <String, double>{};
+
+    for (final part in (payment.receiptModes ?? '').split(',')) {
+      final pieces = part.split(':');
+      if (pieces.length != 2) continue;
+
+      final mode = pieces[0].trim();
+      final amt = double.tryParse(pieces[1].trim()) ?? 0;
+
+      if (mode.isEmpty) continue;
+
+      modeTotals[mode] = (modeTotals[mode] ?? 0) + amt;
+    }
+
+    if (modeTotals.isEmpty && payment.paymentMode != null) {
+      modeTotals[payment.paymentMode!] = payment.amount ?? 0;
+    }
+
+    // REAL payment time: created_at first, then payment_date
+    final realTime = DateTime.tryParse(
+      payment.createdAt ?? payment.paymentDate ?? '',
+    );
+
+    _showReceipt(
+      receiptNumber: receiptLabel,
+      customerName: enrollment?.customerName,
+      customerCode: '${enrollment?.customerId ?? '-'}',
+      installmentLabel: weekLabels.join(', '),
+      coveredWeeks: weekLabels.length > 1 ? weekLabels : null,
+      paidAmount: _money(payment.receiptTotal ?? payment.amount),
+      paymentMode: modeTotals.keys.join(' + '),
+      paymentBreakdown: {
+        for (final e in modeTotals.entries) e.key: _money(e.value),
+      },
+      paymentDate: _formatDateTime(payment.createdAt ?? payment.paymentDate),
+      paymentDateTime: realTime,
+      remainingBalance: _money(_toDouble(controller.emiSummary['balance'])),
+      phoneNumber: _cleanPhoneNumber(enrollment?.customerPhone ?? ''),
     );
   }
 
@@ -1325,7 +1804,7 @@ Sri Murugan Chit''';
                 const SizedBox(height: 4),
 
                 Text(
-                  _formatDateTime(payment.paymentDate),
+                  _formatDateTime(payment.createdAt ?? payment.paymentDate),
                   style: AppTextStyle.regularSmall.copyWith(
                     color: Colors.grey.shade600,
                   ),
@@ -1378,27 +1857,13 @@ Sri Murugan Chit''';
             ),
           ),
 
-          // SHARE RECEIPT
+          // SHARE RECEIPT (opens customer's WhatsApp chat directly)
           if (!isReversed)
             IconButton(
-              tooltip: 'Share Receipt',
-              onPressed: () {
-                final enrollment = controller.selectedEnrollment.value;
-
-                _showReceipt(
-                  receiptNumber: receiptLabel,
-                  customerName: enrollment?.customerName,
-                  customerCode: '${enrollment?.customerId ?? '-'}',
-                  installmentLabel: installment != null
-                      ? 'Week ${installment.weekNo ?? '-'}'
-                      : 'EMI Payment',
-                  paidAmount: _money(payment.amount),
-                  paymentMode: payment.paymentMode,
-                  paymentDate: _formatDateTime(payment.paymentDate),
-                  remainingBalance: _money(installment?.balance ?? 0),
-                );
-              },
-              icon: const Icon(Icons.share, color: Color(0xFF1565C0)),
+              tooltip: 'Send Receipt on WhatsApp',
+              onPressed: () =>
+                  _shareHistoryReceipt(payment, installment, receiptLabel),
+              icon: const Icon(Icons.share, color: Color(0xFF168A45)),
             ),
 
           // REVERSE
@@ -1651,6 +2116,118 @@ Sri Murugan Chit''';
     } catch (_) {
       return value;
     }
+  }
+}
+
+// ================================================================
+// BULK CONFIRM DIALOG
+// Returns true when the admin confirms, otherwise null / false.
+// ================================================================
+
+class _BulkConfirmDialog extends StatelessWidget {
+  final List<EmiInstallmentModel> installments;
+  final String paymentMode;
+
+  const _BulkConfirmDialog({
+    required this.installments,
+    required this.paymentMode,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final total = installments.fold<double>(
+      0,
+      (sum, item) => sum + item.balance,
+    );
+
+    return AlertDialog(
+      title: Text('Confirm Bulk Collection', style: AppTextStyle.semiBoldLarge),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'The full remaining balance of each selected week will be '
+              'collected under ONE receipt.',
+              style: AppTextStyle.regularSmall.copyWith(
+                color: Colors.grey.shade600,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE5E7EB)),
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  itemCount: installments.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final item = installments[index];
+
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Week ${item.weekNo ?? '-'}',
+                            style: AppTextStyle.regular,
+                          ),
+                          Text(
+                            _formatMoney(item.balance),
+                            style: AppTextStyle.semiBold,
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Payment Mode', style: AppTextStyle.regular),
+                Text(paymentMode, style: AppTextStyle.semiBold),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Total Amount', style: AppTextStyle.semiBoldLarge),
+                Text(_formatMoney(total), style: AppTextStyle.semiBoldLarge),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: AppColors.black,
+          ),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('Confirm & Collect'),
+        ),
+      ],
+    );
   }
 }
 

@@ -599,6 +599,9 @@ class DiwaliEnrollmentController extends GetxController {
     isPaying.value = true;
 
     try {
+      // REAL payment moment (used on the receipt)
+      final paymentMoment = DateTime.now();
+
       // 1. SAVE PAYMENT
       final result = await _repository.payWeek(
         enrollmentId: enrollmentId,
@@ -623,13 +626,12 @@ class DiwaliEnrollmentController extends GetxController {
       final receiptNumber = result['receiptNumber']?.toString() ??
           result['receipt_number']?.toString();
 
-      final paidAmount = _toDouble(
-        result['paidAmount'] ??
-            result['paid_amount'] ??
-            _calculatePaymentTotal(payments),
-      );
+      // Receipt shows what was collected NOW
+      final paidAmount = _calculatePaymentTotal(payments);
 
       final paymentMode = _extractPaymentMode(payments);
+
+      final paymentBreakdown = _buildPaymentBreakdown(payments);
 
       _log(
         '🧾 [payWeek] '
@@ -661,12 +663,14 @@ class DiwaliEnrollmentController extends GetxController {
         receiptNumber: receiptNumber,
         customerName: _customerName(),
         customerCode: _customerCode(),
-        schemeName: _schemeName(),
         installmentLabel: 'Week $weekNumber',
         paidAmount: _formatAmount(paidAmount),
         paymentMode: paymentMode,
-        paymentDate: paymentDate ?? _formatDate(DateTime.now()),
+        paymentBreakdown: paymentBreakdown,
+        paymentDate: paymentDate ?? _formatDate(paymentMoment),
+        paymentDateTime: paymentMoment,
         remainingBalance: _formatAmount(remainingBalance),
+        coveredWeeks: ['Week $weekNumber'],
       );
 
       return true;
@@ -749,6 +753,9 @@ class DiwaliEnrollmentController extends GetxController {
     isBulkPaying.value = true;
 
     try {
+      // REAL payment moment (used on the receipt)
+      final paymentMoment = DateTime.now();
+
       // 1. SAVE BULK PAYMENT
       final result = await _repository.bulkPay(
         enrollmentId: enrollmentId,
@@ -789,6 +796,8 @@ class DiwaliEnrollmentController extends GetxController {
 
       _log('📅 [bulkPay] coveredWeeks=$coveredWeeks');
 
+      final paidTotal = applied > 0 ? applied : totalAmount;
+
       // 6. STOP LOADING
       isBulkPaying.value = false;
 
@@ -797,13 +806,15 @@ class DiwaliEnrollmentController extends GetxController {
         receiptNumber: receiptNumber,
         customerName: _customerName(),
         customerCode: _customerCode(),
-        schemeName: _schemeName(),
-        installmentLabel: 'Advance / Bulk Payment',
-        paidAmount: _formatAmount(applied > 0 ? applied : totalAmount),
+        installmentLabel: coveredWeeks.length == 1
+            ? coveredWeeks.first
+            : 'Advance / Bulk Payment',
+        paidAmount: _formatAmount(paidTotal),
         paymentMode: paymentMode,
-        paymentDate: paymentDate ?? _formatDate(DateTime.now()),
+        paymentDate: paymentDate ?? _formatDate(paymentMoment),
+        paymentDateTime: paymentMoment,
         remainingBalance: _formatAmount(remainingBalance),
-        coveredWeeks: coveredWeeks,
+        coveredWeeks: coveredWeeks.isEmpty ? null : coveredWeeks,
       );
 
       return true;
@@ -820,19 +831,29 @@ class DiwaliEnrollmentController extends GetxController {
 
   // ============================================================
   // PAYMENT RECEIPT
+  //
+  // The receipt always shows "Diwali" as the scheme (the real
+  // scheme name is never printed).
+  //
+  // closePaymentDialog = true  -> a payment entry dialog is open,
+  //                               close it first (after payment).
+  // closePaymentDialog = false -> just open the receipt
+  //                               (used for old receipts).
   // ============================================================
 
   void _showPaymentReceipt({
     String? receiptNumber,
     String? customerName,
     String? customerCode,
-    String? schemeName,
     String? installmentLabel,
     String? paidAmount,
     String? paymentMode,
+    Map<String, String>? paymentBreakdown,
     String? paymentDate,
+    DateTime? paymentDateTime,
     String? remainingBalance,
     List<String>? coveredWeeks,
+    bool closePaymentDialog = true,
   }) {
     _log(
       '🧾 [receipt] '
@@ -842,19 +863,7 @@ class DiwaliEnrollmentController extends GetxController {
       'coveredWeeks=$coveredWeeks',
     );
 
-    // Payment entry dialog is opened using showDialog().
-    // Close that route before opening the receipt.
-    final navigator = Get.key.currentState;
-
-    if (navigator != null && navigator.canPop()) {
-      navigator.pop();
-    } else {
-      _log('⚠️ No payment dialog route found to close');
-      return;
-    }
-
-    // Wait until the payment dialog is fully dismissed.
-    Future.delayed(const Duration(milliseconds: 250), () {
+    void openReceipt() {
       if (isClosed) return;
 
       Get.dialog(
@@ -871,13 +880,18 @@ class DiwaliEnrollmentController extends GetxController {
                   receiptNumber: receiptNumber,
                   customerName: customerName,
                   customerCode: customerCode,
-                  schemeName: schemeName,
+                  schemeType: 'Diwali',
                   installmentLabel: installmentLabel,
                   paidAmount: paidAmount,
                   paymentMode: paymentMode,
+                  paymentBreakdown: paymentBreakdown,
                   paymentDate: paymentDate,
+                  paymentDateTime: paymentDateTime,
                   remainingBalance: remainingBalance,
                   coveredWeeks: coveredWeeks,
+                  phoneNumber: _customerPhone(),
+                  companyName: 'Sri Murugan Chit',
+                  logoAssetPath: 'assets/images/logo.png',
                 ),
               ),
               Positioned(
@@ -910,7 +924,27 @@ class DiwaliEnrollmentController extends GetxController {
         ),
         barrierDismissible: false,
       );
-    });
+    }
+
+    // Old receipt: no payment dialog to close.
+    if (!closePaymentDialog) {
+      openReceipt();
+      return;
+    }
+
+    // Payment entry dialog is opened using showDialog().
+    // Close that route before opening the receipt.
+    final navigator = Get.key.currentState;
+
+    if (navigator != null && navigator.canPop()) {
+      navigator.pop();
+    } else {
+      _log('⚠️ No payment dialog route found to close');
+      return;
+    }
+
+    // Wait until the payment dialog is fully dismissed.
+    Future.delayed(const Duration(milliseconds: 250), openReceipt);
   }
 
   // ============================================================
@@ -933,7 +967,24 @@ class DiwaliEnrollmentController extends GetxController {
 
   // ============================================================
   // PAYMENT MODE
+  //
+  // The Diwali pay dialog sends {'amount': .., 'mode': 'Cash'},
+  // so 'mode' must be read too (this was why the mode was
+  // missing on the receipt).
   // ============================================================
+
+  String? _modeOf(Map<String, dynamic> payment) {
+    final mode =
+        payment['mode'] ?? payment['paymentMode'] ?? payment['payment_mode'];
+
+    final text = mode?.toString().trim();
+
+    if (text == null || text.isEmpty || text == 'null') {
+      return null;
+    }
+
+    return text;
+  }
 
   String? _extractPaymentMode(
     List<Map<String, dynamic>> payments,
@@ -942,13 +993,13 @@ class DiwaliEnrollmentController extends GetxController {
       return null;
     }
 
-    final modes = <String>{};
+    final modes = <String>[];
 
     for (final payment in payments) {
-      final mode = payment['paymentMode'] ?? payment['payment_mode'];
+      final mode = _modeOf(payment);
 
-      if (mode != null && mode.toString().trim().isNotEmpty) {
-        modes.add(mode.toString());
+      if (mode != null && !modes.contains(mode)) {
+        modes.add(mode);
       }
     }
 
@@ -956,11 +1007,34 @@ class DiwaliEnrollmentController extends GetxController {
       return null;
     }
 
-    if (modes.length == 1) {
-      return modes.first;
+    return modes.join(' + ');
+  }
+
+  // ============================================================
+  // PAYMENT BREAKDOWN -> {"Cash": "₹400.00", "UPI": "₹600.00"}
+  // ============================================================
+
+  Map<String, String> _buildPaymentBreakdown(
+    List<Map<String, dynamic>> payments,
+  ) {
+    final totals = <String, double>{};
+
+    for (final payment in payments) {
+      final mode = _modeOf(payment);
+
+      if (mode == null) continue;
+
+      totals[mode] = (totals[mode] ?? 0) +
+          _toDouble(
+            payment['amount'] ??
+                payment['amountPaid'] ??
+                payment['amount_paid'],
+          );
     }
 
-    return modes.join(' + ');
+    return {
+      for (final entry in totals.entries) entry.key: _formatAmount(entry.value),
+    };
   }
 
   // ============================================================
@@ -1027,7 +1101,7 @@ class DiwaliEnrollmentController extends GetxController {
   }
 
   // ============================================================
-  // COVERED WEEKS FROM PAYMENT HISTORY
+  // COVERED WEEKS FROM PAYMENT HISTORY (Active rows only)
   // ============================================================
 
   List<String> _extractCoveredWeeksFromHistory(
@@ -1044,6 +1118,12 @@ class DiwaliEnrollmentController extends GetxController {
           payment['receipt_number'] ?? payment['receiptNumber'];
 
       if (paymentReceipt?.toString() != receiptNumber) {
+        continue;
+      }
+
+      final status = payment['status']?.toString() ?? 'Active';
+
+      if (status != 'Active') {
         continue;
       }
 
@@ -1109,7 +1189,35 @@ class DiwaliEnrollmentController extends GetxController {
   }
 
   // ============================================================
+  // CUSTOMER PHONE
+  //
+  // International format (91XXXXXXXXXX) so the receipt's
+  // "Send on WhatsApp" opens the customer's chat directly.
+  // ============================================================
+
+  String? _customerPhone() {
+    final raw = currentEnrollment.value?.customerPhone;
+
+    if (raw == null) {
+      return null;
+    }
+
+    final value = raw.trim().replaceAll(RegExp(r'[^0-9+]'), '');
+
+    if (value.isEmpty) {
+      return null;
+    }
+
+    if (value.startsWith('+91')) return value.substring(1);
+    if (value.startsWith('91') && value.length == 12) return value;
+    if (value.length == 10) return '91$value';
+
+    return value.replaceFirst('+', '');
+  }
+
+  // ============================================================
   // SCHEME NAME
+  // (kept for compatibility - NOT printed on the receipt)
   // ============================================================
 
   String? _schemeName() {
@@ -1283,6 +1391,9 @@ class DiwaliEnrollmentController extends GetxController {
 
   // ============================================================
   // VIEW OLD PAYMENT RECEIPT
+  //
+  // Combines ALL Active rows of the same receipt number:
+  // all weeks, total amount, Cash / UPI breakdown, real time.
   // ============================================================
 
   void viewPaymentReceipt(Map<String, dynamic> payment) {
@@ -1303,7 +1414,10 @@ class DiwaliEnrollmentController extends GetxController {
     final matchingPayments = paymentHistory.where((item) {
       final itemReceipt =
           (item['receipt_number'] ?? item['receiptNumber'])?.toString();
-      return itemReceipt == receiptNumber;
+
+      final active = (item['status']?.toString() ?? 'Active') == 'Active';
+
+      return itemReceipt == receiptNumber && active;
     }).toList();
 
     final rows = matchingPayments.isEmpty
@@ -1315,16 +1429,21 @@ class DiwaliEnrollmentController extends GetxController {
       (sum, item) => sum + _toDouble(item['amount']),
     );
 
-    final modes = <String>{};
+    // Modes + breakdown
+    final modeTotals = <String, double>{};
+
     for (final item in rows) {
       final rawMode = item['payment_mode'] ?? item['paymentMode'];
       final mode = rawMode?.toString().trim();
+
       if (mode != null && mode.isNotEmpty && mode != 'null') {
-        modes.add(mode);
+        modeTotals[mode] =
+            (modeTotals[mode] ?? 0) + _toDouble(item['amount']);
       }
     }
 
-    final paymentMode = modes.isEmpty ? '-' : modes.join(' + ');
+    final paymentMode = modeTotals.isEmpty ? '-' : modeTotals.keys.join(' + ');
+
     final coveredWeeks = _extractCoveredWeeksFromHistory(receiptNumber);
 
     final rawWeek =
@@ -1338,8 +1457,14 @@ class DiwaliEnrollmentController extends GetxController {
                 ? 'Week $rawWeek'
                 : 'Payment';
 
-    final rawDate =
-        (payment['payment_date'] ?? payment['paymentDate'])?.toString();
+    // REAL time: created_at first, then payment_date
+    final rawTime = (rows.first['created_at'] ??
+            rows.first['createdAt'] ??
+            rows.first['payment_date'] ??
+            rows.first['paymentDate'])
+        ?.toString();
+
+    final hasTime = rawTime != null && rawTime.isNotEmpty && rawTime != 'null';
 
     final historicalBalance =
         payment['remaining_balance'] ?? payment['remainingBalance'];
@@ -1348,16 +1473,19 @@ class DiwaliEnrollmentController extends GetxController {
       receiptNumber: receiptNumber,
       customerName: _customerName(),
       customerCode: _customerCode(),
-      schemeName: _schemeName(),
       installmentLabel: installmentLabel,
       paidAmount: _formatAmount(totalAmount),
       paymentMode: paymentMode,
-      paymentDate:
-          rawDate == null || rawDate.isEmpty || rawDate == 'null' ? '-' : rawDate,
+      paymentBreakdown: {
+        for (final e in modeTotals.entries) e.key: _formatAmount(e.value),
+      },
+      paymentDate: hasTime ? rawTime : '-',
+      paymentDateTime: hasTime ? DateTime.tryParse(rawTime) : null,
       remainingBalance: historicalBalance == null
           ? '-'
           : _formatAmount(_toDouble(historicalBalance)),
-      coveredWeeks: coveredWeeks.isEmpty ? null : coveredWeeks,
+      coveredWeeks: coveredWeeks.length > 1 ? coveredWeeks : null,
+      closePaymentDialog: false,
     );
   }
 

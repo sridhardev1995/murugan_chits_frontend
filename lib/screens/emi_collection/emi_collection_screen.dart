@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:sri_murugan_chits/models/emi_entroll/emi_installment_model.dart';
+import 'package:sri_murugan_chits/screens/master/diwali_entrollment/diwali_enrollment_detail_view.dart';
+import 'package:sri_murugan_chits/screens/master/emi_entroll/emi_enrollment_detail_screen.dart';
 import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
 import 'package:sri_murugan_chits/utils/global/app_text_style.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -295,24 +297,18 @@ class EmiCollectionScreen extends GetView<EmiCollectionController> {
     }
 
     if (groups.isEmpty) {
-      return SliverFillRemaining(
-        hasScrollBody: false,
-        child: _emptyState(),
-      );
+      return SliverFillRemaining(hasScrollBody: false, child: _emptyState());
     }
 
     return SliverList(
-      delegate: SliverChildBuilderDelegate(
-        (context, index) {
-          final group = groups[index];
-          return Padding(
-            key: ValueKey(group.key),
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _groupCard(group),
-          );
-        },
-        childCount: groups.length,
-      ),
+      delegate: SliverChildBuilderDelegate((context, index) {
+        final group = groups[index];
+        return Padding(
+          key: ValueKey(group.key),
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _groupCard(group),
+        );
+      }, childCount: groups.length),
     );
   }
 
@@ -326,196 +322,215 @@ class EmiCollectionScreen extends GetView<EmiCollectionController> {
     final pendingItems = group.pendingItems;
     final phone = (first.customerPhone ?? '').trim();
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.black.withOpacity(0.08)),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.black.withOpacity(0.035),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // CUSTOMER
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                height: 44,
-                width: 44,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withOpacity(0.20),
-                  shape: BoxShape.circle,
+    // final first = group.first;
+    final nominee = first.nomineeName?.trim() ?? '';
+
+    final displayName = nominee.isNotEmpty
+        ? '${first.customerName?.trim().isNotEmpty == true ? first.customerName!.trim() : 'Customer'} - $nominee'
+        : (first.customerName?.trim().isNotEmpty == true
+              ? first.customerName!.trim()
+              : 'Customer');
+    debugPrint('========== EMI NOMINEE DEBUG ==========');
+    debugPrint('Customer: ${first.customerName}');
+    debugPrint('Nominee: ${first.nomineeName}');
+    debugPrint('Enrollment ID: ${first.enrollmentId}');
+    debugPrint('=======================================');
+
+    return GestureDetector(
+      onTap: () async {
+        Get.to(
+          () => EmiEnrollmentDetailScreen(enrollmentId: first.enrollmentId!),
+        );
+      },
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.black.withOpacity(0.08)),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.black.withOpacity(0.035),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // CUSTOMER
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  height: 44,
+                  width: 44,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withOpacity(0.20),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.person_rounded,
+                    color: AppColors.black,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.person_rounded,
-                  color: AppColors.black,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      first.customerName?.trim().isNotEmpty == true
-                          ? first.customerName!
-                          : 'Customer',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.semiBoldLarge,
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.phone_outlined,
-                          size: 14,
-                          color: AppColors.black,
-                        ),
-                        const SizedBox(width: 5),
-                        InkWell(
-                          onTap: () => _callCustomer(phone),
-                          borderRadius: BorderRadius.circular(4),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Text(
-                              phone.isEmpty ? 'No phone number' : phone,
-                              style: AppTextStyle.regularSmall.copyWith(
-                                color: const Color(0xFF2563EB),
-                                decoration: phone.isEmpty
-                                    ? TextDecoration.none
-                                    : TextDecoration.underline,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.semiBoldLarge,
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.phone_outlined,
+                            size: 14,
+                            color: AppColors.black,
+                          ),
+                          const SizedBox(width: 5),
+                          InkWell(
+                            onTap: () => _callCustomer(phone),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Text(
+                                phone.isEmpty ? 'No phone number' : phone,
+                                style: AppTextStyle.regularSmall.copyWith(
+                                  color: const Color(0xFF2563EB),
+                                  decoration: phone.isEmpty
+                                      ? TextDecoration.none
+                                      : TextDecoration.underline,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.category_outlined,
-                          size: 14,
-                          color: AppColors.black.withOpacity(0.55),
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            first.schemeName ?? '-',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTextStyle.regularSmall,
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.category_outlined,
+                            size: 14,
+                            color: AppColors.black.withOpacity(0.55),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              first.schemeName ?? '-',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyle.regularSmall,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                _statusBadge(
+                  items.length > 1 ? '${items.length} weeks' : first.status,
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            // TOTAL BALANCE (only when more than one week)
+            if (items.length > 1) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Total Balance (${pendingItems.length} weeks)',
+                        style: AppTextStyle.semiBold,
+                      ),
+                    ),
+                    Text(
+                      _money(group.totalBalance),
+                      style: AppTextStyle.semiBoldLarge,
                     ),
                   ],
                 ),
               ),
-              _statusBadge(
-                items.length > 1 ? '${items.length} weeks' : first.status,
-              ),
+              const SizedBox(height: 12),
             ],
-          ),
 
-          const SizedBox(height: 14),
+            // WEEK ROWS (first 3 only, unless expanded)
+            Obx(() {
+              final expanded = controller.expandedKeys.contains(group.key);
+              final canCollapse = items.length > _previewWeeks;
+              final visible = (!canCollapse || expanded)
+                  ? items
+                  : items.take(_previewWeeks).toList();
 
-          // TOTAL BALANCE (only when more than one week)
-          if (items.length > 1) ...[
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.primary.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Total Balance (${pendingItems.length} weeks)',
-                      style: AppTextStyle.semiBold,
-                    ),
-                  ),
-                  Text(
-                    _money(group.totalBalance),
-                    style: AppTextStyle.semiBoldLarge,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-
-          // WEEK ROWS (first 3 only, unless expanded)
-          Obx(() {
-            final expanded = controller.expandedKeys.contains(group.key);
-            final canCollapse = items.length > _previewWeeks;
-            final visible = (!canCollapse || expanded)
-                ? items
-                : items.take(_previewWeeks).toList();
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ...visible.map(_weekRow),
-                if (canCollapse)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: () => controller.toggleGroup(group.key),
-                      child: Text(
-                        expanded
-                            ? 'Show less'
-                            : 'Show all ${items.length} weeks',
-                        style: AppTextStyle.semiBoldSmall.copyWith(
-                          color: const Color(0xFF2563EB),
+                  ...visible.map(_weekRow),
+                  if (canCollapse)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () => controller.toggleGroup(group.key),
+                        child: Text(
+                          expanded
+                              ? 'Show less'
+                              : 'Show all ${items.length} weeks',
+                          style: AppTextStyle.semiBoldSmall.copyWith(
+                            color: const Color(0xFF2563EB),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            );
-          }),
+                ],
+              );
+            }),
 
-          // ONE WHATSAPP REMINDER FOR ALL PENDING WEEKS
-          const SizedBox(height: 2),
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: OutlinedButton.icon(
-              onPressed: pendingItems.isEmpty
-                  ? null
-                  : () => _showWhatsAppReminder(pendingItems),
-              icon: const Icon(Icons.chat_rounded, size: 19),
-              label: Text(
-                pendingItems.length > 1
-                    ? 'WhatsApp Reminder (${pendingItems.length} weeks)'
-                    : 'WhatsApp Reminder',
-                style: AppTextStyle.button.copyWith(color: AppColors.black),
-              ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFF168A45),
-                side: BorderSide(
-                  color: const Color(0xFF168A45).withOpacity(0.55),
+            // ONE WHATSAPP REMINDER FOR ALL PENDING WEEKS
+            const SizedBox(height: 2),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: pendingItems.isEmpty
+                    ? null
+                    : () => _showWhatsAppReminder(pendingItems),
+                icon: const Icon(Icons.chat_rounded, size: 19),
+                label: Text(
+                  pendingItems.length > 1
+                      ? 'WhatsApp Reminder (${pendingItems.length} weeks)'
+                      : 'WhatsApp Reminder',
+                  style: AppTextStyle.button.copyWith(color: AppColors.black),
                 ),
-                disabledForegroundColor: AppColors.black.withOpacity(0.30),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF168A45),
+                  side: BorderSide(
+                    color: const Color(0xFF168A45).withOpacity(0.55),
+                  ),
+                  disabledForegroundColor: AppColors.black.withOpacity(0.30),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -583,8 +598,9 @@ class EmiCollectionScreen extends GetView<EmiCollectionController> {
             width: double.infinity,
             height: 40,
             child: ElevatedButton.icon(
-              onPressed:
-                  balance <= 0 ? null : () => controller.collectPayment(item),
+              onPressed: balance <= 0
+                  ? null
+                  : () => controller.collectPayment(item),
               icon: const Icon(Icons.payments_rounded, size: 18),
               label: Text(
                 'Collect Week ${item.weekNo ?? ''}',
@@ -664,29 +680,32 @@ class EmiCollectionScreen extends GetView<EmiCollectionController> {
     final intro = pendingItems.length > 1
         ? 'This is a friendly reminder regarding your pending EMI payments.'
         : hasOverdue
-            ? 'This is a friendly reminder regarding your pending EMI payment.'
-            : 'This is a friendly reminder that your EMI payment is due today.';
+        ? 'This is a friendly reminder regarding your pending EMI payment.'
+        : 'This is a friendly reminder that your EMI payment is due today.';
 
     final closing = hasOverdue
         ? 'Kindly make the pending payment at your earliest convenience.'
         : 'Kindly make the payment today.';
 
-    final weekLines = pendingItems.map((e) {
-      final days = _daysFromDue(e.dueDate);
+    final weekLines = pendingItems
+        .map((e) {
+          final days = _daysFromDue(e.dueDate);
 
-      final status = days > 0
-          ? '⏰ Overdue $days day${days > 1 ? 's' : ''}'
-          : '📅 Due today';
+          final status = days > 0
+              ? '⏰ Overdue $days day${days > 1 ? 's' : ''}'
+              : '📅 Due today';
 
-      return '▫️ Week ${e.weekNo ?? '-'}\n'
-          '   Due Date: ${_formatDate(e.dueDate)}\n'
-          '   EMI: ${_money(e.amount ?? 0)} | '
-          'Paid: ${_money(e.paidAmount ?? 0)}\n'
-          '   Balance: ${_money(e.balance)}\n'
-          '   $status';
-    }).join('\n\n');
+          return '▫️ Week ${e.weekNo ?? '-'}\n'
+              '   Due Date: ${_formatDate(e.dueDate)}\n'
+              '   EMI: ${_money(e.amount ?? 0)} | '
+              'Paid: ${_money(e.paidAmount ?? 0)}\n'
+              '   Balance: ${_money(e.balance)}\n'
+              '   $status';
+        })
+        .join('\n\n');
 
-    final message = '''🙏 Sri Murugan Chit
+    final message =
+        '''🙏 Sri Murugan Chit
 
 Dear $customerName,
 
@@ -764,10 +783,7 @@ Sri Murugan Chit''';
 
     try {
       final uri = Uri(scheme: 'tel', path: cleanedPhone);
-      final opened = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
 
       if (!opened) {
         Get.snackbar(
@@ -793,10 +809,7 @@ Sri Murugan Chit''';
       final uri = Uri.parse(
         'https://wa.me/$phone?text=${Uri.encodeComponent(message)}',
       );
-      final opened = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened) {
         Get.snackbar(
           'WhatsApp',
@@ -829,9 +842,11 @@ Sri Murugan Chit''';
       final parsed = DateTime.parse(dueDate);
       final now = DateTime.now();
 
-      return DateTime(now.year, now.month, now.day)
-          .difference(DateTime(parsed.year, parsed.month, parsed.day))
-          .inDays;
+      return DateTime(
+        now.year,
+        now.month,
+        now.day,
+      ).difference(DateTime(parsed.year, parsed.month, parsed.day)).inDays;
     } catch (_) {
       return 0;
     }

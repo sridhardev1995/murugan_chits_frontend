@@ -16,6 +16,22 @@ class EmiPaymentModel {
   final String? reversalReason;
   final String? createdAt;
 
+  // ============================================================
+  // RECEIPT GROUP (all rows sharing the same receipt number)
+  //
+  // Bulk payment  -> many weeks, one receipt
+  // Split payment -> many modes, one receipt
+  // ============================================================
+
+  /// Total of ALL active rows of this receipt
+  final double? receiptTotal;
+
+  /// Week numbers of this receipt, e.g. "4,5"
+  final String? receiptWeeks;
+
+  /// Modes + amounts of this receipt, e.g. "Cash:1000.00,UPI:800.00"
+  final String? receiptModes;
+
   EmiPaymentModel({
     this.id,
     this.enrollmentId,
@@ -33,6 +49,11 @@ class EmiPaymentModel {
     this.reversedByUsername,
     this.reversalReason,
     this.createdAt,
+
+    // Receipt group
+    this.receiptTotal,
+    this.receiptWeeks,
+    this.receiptModes,
   });
 
   factory EmiPaymentModel.fromJson(
@@ -69,44 +90,37 @@ class EmiPaymentModel {
     return EmiPaymentModel(
       id: toInt(json['id']),
 
-      enrollmentId:
-          toInt(json['enrollment_id']),
+      enrollmentId: toInt(json['enrollment_id']),
 
-      installmentId:
-          toInt(json['installment_id']),
+      installmentId: toInt(json['installment_id']),
 
-      amount:
-          toDouble(json['amount']),
+      amount: toDouble(json['amount']),
 
-      paymentMode:
-          json['payment_mode']?.toString(),
+      paymentMode: json['payment_mode']?.toString(),
 
-      paymentDate:
-          json['payment_date']?.toString(),
+      paymentDate: json['payment_date']?.toString(),
 
       // Receipt number
-      receiptNumber:
-          json['receipt_number']?.toString(),
+      receiptNumber: json['receipt_number']?.toString(),
 
-      status:
-          json['status']?.toString(),
+      status: json['status']?.toString(),
 
-      reversedAt:
-          json['reversed_at']?.toString(),
+      reversedAt: json['reversed_at']?.toString(),
 
-      reversedBy:
-          toInt(json['reversed_by']),
+      reversedBy: toInt(json['reversed_by']),
 
-      reversedByUsername:
-          json['reversed_by_username']
-              ?.toString(),
+      reversedByUsername: json['reversed_by_username']?.toString(),
 
-      reversalReason:
-          json['reversal_reason']
-              ?.toString(),
+      reversalReason: json['reversal_reason']?.toString(),
 
-      createdAt:
-          json['created_at']?.toString(),
+      createdAt: json['created_at']?.toString(),
+
+      // Receipt group (from backend JOIN)
+      receiptTotal: toDouble(json['receipt_total']),
+
+      receiptWeeks: json['receipt_weeks']?.toString(),
+
+      receiptModes: json['receipt_modes']?.toString(),
     );
   }
 
@@ -114,15 +128,23 @@ class EmiPaymentModel {
   // HELPERS
   // ============================================================
 
-  bool get isActive =>
-      status == 'Active';
+  bool get isActive => status == 'Active';
 
-  bool get isReversed =>
-      status == 'Reversed';
+  bool get isReversed => status == 'Reversed';
 
-  bool get isCash =>
-      paymentMode == 'Cash';
+  bool get isCash => paymentMode == 'Cash';
 
-  bool get isUpi =>
-      paymentMode == 'UPI';
+  bool get isUpi => paymentMode == 'UPI';
+
+  /// true when this receipt covers more than one week
+  bool get isBulkReceipt =>
+      (receiptWeeks ?? '').split(',').where((e) => e.trim().isNotEmpty).length >
+      1;
+
+  /// Week numbers as a list, e.g. [4, 5]
+  List<int> get receiptWeekList => (receiptWeeks ?? '')
+      .split(',')
+      .map((e) => int.tryParse(e.trim()))
+      .whereType<int>()
+      .toList();
 }

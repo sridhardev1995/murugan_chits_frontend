@@ -11,7 +11,7 @@ import 'package:sri_murugan_chits/services/repositary/emi_entroll/emi_enrollment
 import 'package:sri_murugan_chits/utils/global/payment_receipt_widget.dart';
 
 class EmiEnrollmentController extends GetxController {
-    final bool autoLoad;
+  final bool autoLoad;
   EmiEnrollmentController({this.autoLoad = true});
   final EnrollmentRepository repository = EnrollmentRepository();
 
@@ -144,7 +144,7 @@ class EmiEnrollmentController extends GetxController {
       time: const Duration(milliseconds: 200),
     );
 
-    // 👇 change: form-ku API call venaam
+    // form-ku API call venaam
     if (autoLoad) {
       loadEnrollments();
     }
@@ -772,8 +772,11 @@ class EmiEnrollmentController extends GetxController {
 
       isPaymentLoading.value = true;
 
+      // REAL payment moment (used on the receipt)
+      final paymentMoment = DateTime.now();
+
       final actualPaymentDate =
-          paidDate ?? DateTime.now().toIso8601String().split('T').first;
+          paidDate ?? paymentMoment.toIso8601String().split('T').first;
 
       final sw = Stopwatch()..start();
 
@@ -810,11 +813,12 @@ class EmiEnrollmentController extends GetxController {
         receiptNumber: receiptNumber,
         customerName: _customerName(),
         customerCode: _customerCode(),
-        schemeName: _schemeName(),
+        schemeType: 'EMI',
         installmentLabel: 'Week ${installment.weekNo ?? '-'}',
         paidAmount: _formatAmount(paidAmount),
         paymentMode: paymentMode,
         paymentDate: _formatPaymentDate(actualPaymentDate),
+        paymentDateTime: paymentMoment,
         remainingBalance: _formatAmount(remainingBalance),
         coveredWeeks: ['Week ${installment.weekNo ?? '-'}'],
       );
@@ -867,8 +871,11 @@ class EmiEnrollmentController extends GetxController {
 
       isPaymentLoading.value = true;
 
+      // REAL payment moment (used on the receipt)
+      final paymentMoment = DateTime.now();
+
       final actualPaymentDate =
-          paidDate ?? DateTime.now().toIso8601String().split('T').first;
+          paidDate ?? paymentMoment.toIso8601String().split('T').first;
 
       final result = await repository.collectSplitPayment(
         installmentId: installment.id!,
@@ -886,9 +893,9 @@ class EmiEnrollmentController extends GetxController {
       final receiptNumber = result['receiptNumber']?.toString() ??
           result['receipt_number']?.toString();
 
-      final paidAmount =
-          _toDouble(result['paidAmount'] ?? result['paid_amount']) ??
-              _calculatePaymentTotal(payments);
+      // Receipt must show what was collected NOW (not the installment's
+      // total paid so far), so use the split total.
+      final paidAmount = _calculatePaymentTotal(payments);
 
       final displayPaymentMode = _extractPaymentMode(payments);
 
@@ -900,11 +907,13 @@ class EmiEnrollmentController extends GetxController {
         receiptNumber: receiptNumber,
         customerName: _customerName(),
         customerCode: _customerCode(),
-        schemeName: _schemeName(),
+        schemeType: 'EMI',
         installmentLabel: 'Week ${installment.weekNo ?? '-'}',
         paidAmount: _formatAmount(paidAmount),
         paymentMode: displayPaymentMode,
+        paymentBreakdown: _buildPaymentBreakdown(payments),
         paymentDate: _formatPaymentDate(actualPaymentDate),
+        paymentDateTime: paymentMoment,
         remainingBalance: _formatAmount(remainingBalance),
         coveredWeeks: ['Week ${installment.weekNo ?? '-'}'],
       );
@@ -912,6 +921,154 @@ class EmiEnrollmentController extends GetxController {
       return true;
     } catch (e, st) {
       _log('🔴 [EMI split payment] ERROR: $e\n$st');
+
+      _showPaymentError(e);
+
+      return false;
+    } finally {
+      isPaymentLoading.value = false;
+    }
+  }
+
+  // ============================================================
+  // BULK COLLECT MULTIPLE EMI INSTALLMENTS
+  //
+  // Multiple weeks
+  // Same enrollment
+  // One receipt number
+  // ============================================================
+
+  Future<bool> bulkCollectEmis({
+    required int enrollmentId,
+    required List<EmiInstallmentModel> selectedInstallments,
+    required String paymentMode,
+    String? paidDate,
+  }) async {
+    try {
+      if (isPaymentLoading.value) return false;
+
+      if (selectedInstallments.isEmpty) {
+        throw Exception('Please select at least one EMI');
+      }
+
+      if (!['Cash', 'UPI'].contains(paymentMode)) {
+        throw Exception('Payment mode must be Cash or UPI');
+      }
+
+      // Validate selected installments
+      final installmentIds = <int>[];
+
+      for (final item in selectedInstallments) {
+        if (item.id == null) {
+          throw Exception('Invalid installment selected');
+        }
+
+        if (item.enrollmentId != null && item.enrollmentId != enrollmentId) {
+          throw Exception(
+            'All selected installments must belong to the same enrollment',
+          );
+        }
+
+        if (installmentIds.contains(item.id)) {
+          throw Exception('Duplicate installment selected');
+        }
+
+        if (item.balance <= 0) {
+          throw Exception(
+            'Week ${item.weekNo ?? '-'} has no pending balance',
+          );
+        }
+
+        installmentIds.add(item.id!);
+      }
+
+      isPaymentLoading.value = true;
+
+      // REAL payment moment (used on the receipt)
+      final paymentMoment = DateTime.now();
+
+      final actualPaymentDate =
+          paidDate ?? paymentMoment.toIso8601String().split('T').first;
+
+      _log(
+        '🔵 [EMI BULK] enrollmentId=$enrollmentId '
+        'installmentIds=$installmentIds '
+        'paymentMode=$paymentMode',
+      );
+
+      final sw = Stopwatch()..start();
+
+      final result = await repository.bulkCollectEmis(
+        enrollmentId: enrollmentId,
+        installmentIds: installmentIds,
+        paymentMode: paymentMode,
+        paidDate: actualPaymentDate,
+      );
+
+      _log('🟢 [EMI BULK] API response=$result');
+
+      final receiptNumber = result['receiptNumber']?.toString() ??
+          result['receipt_number']?.toString();
+
+      final expectedTotal = selectedInstallments.fold<double>(
+        0,
+        (sum, item) => sum + item.balance,
+      );
+
+      final paidAmount = _toDouble(
+            result['paidAmount'] ??
+                result['paid_amount'] ??
+                result['totalAmount'] ??
+                result['total_amount'],
+          ) ??
+          expectedTotal;
+
+      // sorted by week number
+      final sortedInstallments = [...selectedInstallments]
+        ..sort((a, b) => (a.weekNo ?? 0).compareTo(b.weekNo ?? 0));
+
+      final coveredWeeks = sortedInstallments
+          .map((item) => 'Week ${item.weekNo ?? '-'}')
+          .toList();
+
+      final displayPaymentDate = _formatPaymentDate(actualPaymentDate);
+
+      // Refresh schedule and enrollment detail.
+      await Future.wait([
+        loadEnrollmentSchedule(enrollmentId),
+        loadEnrollmentDetail(enrollmentId),
+      ]);
+
+      // Refresh history for the first selected installment.
+      // All bulk transactions share the same receipt number.
+      if (installmentIds.isNotEmpty) {
+        await loadPaymentHistory(installmentIds.first);
+      }
+
+      _log(
+        '🟢 [EMI BULK] Refresh completed '
+        'in ${sw.elapsedMilliseconds}ms',
+      );
+
+      final remainingBalance = _extractEnrollmentBalance();
+
+      _showPaymentReceipt(
+        receiptNumber: receiptNumber,
+        customerName: _customerName(),
+        customerCode: _customerCode(),
+        schemeType: 'EMI',
+        installmentLabel: coveredWeeks.join(', '),
+        paidAmount: _formatAmount(paidAmount),
+        paymentMode: paymentMode,
+        paymentDate: displayPaymentDate,
+        paymentDateTime: paymentMoment,
+        remainingBalance: _formatAmount(remainingBalance),
+        coveredWeeks: coveredWeeks,
+      );
+
+      return true;
+    } catch (e, st) {
+      _log('🔴 [EMI BULK] ERROR: $e\n$st');
 
       _showPaymentError(e);
 
@@ -1049,19 +1206,25 @@ class EmiEnrollmentController extends GetxController {
 
   // ============================================================
   // PAYMENT RECEIPT
+  //
+  // schemeType       -> 'EMI' / 'Diwali' (real scheme name is NOT printed)
+  // paymentDateTime  -> REAL date + time of the payment
+  // paymentBreakdown -> per-mode amounts for split payments
   // ============================================================
 
   void _showPaymentReceipt({
     String? receiptNumber,
     String? customerName,
     String? customerCode,
-    String? schemeName,
+    String? schemeType,
     String? installmentLabel,
     String? paidAmount,
     String? paymentMode,
     String? paymentDate,
+    DateTime? paymentDateTime,
     String? remainingBalance,
     List<String>? coveredWeeks,
+    Map<String, String>? paymentBreakdown,
   }) {
     // Close payment confirmation dialog
     if (Get.isDialogOpen ?? false) {
@@ -1085,13 +1248,16 @@ class EmiEnrollmentController extends GetxController {
                     receiptNumber: receiptNumber,
                     customerName: customerName,
                     customerCode: customerCode,
-                    schemeName: schemeName,
+                    schemeType: schemeType ?? 'EMI',
                     installmentLabel: installmentLabel,
                     paidAmount: paidAmount,
                     paymentMode: paymentMode,
+                    paymentBreakdown: paymentBreakdown,
                     paymentDate: paymentDate,
+                    paymentDateTime: paymentDateTime,
                     remainingBalance: remainingBalance,
                     coveredWeeks: coveredWeeks,
+                    phoneNumber: _customerPhone(),
                     companyName: 'Sri Murugan Chit',
                     logoAssetPath: 'assets/images/logo.png',
                   ),
@@ -1183,7 +1349,36 @@ class EmiEnrollmentController extends GetxController {
   }
 
   // ============================================================
-  // CUSTOMER NAME / CODE / SCHEME
+  // PAYMENT BREAKDOWN  ->  {"Cash": "₹400.00", "UPI": "₹600.00"}
+  // ============================================================
+
+  Map<String, String> _buildPaymentBreakdown(
+    List<Map<String, dynamic>> payments,
+  ) {
+    final totals = <String, double>{};
+
+    for (final payment in payments) {
+      final mode =
+          (payment['paymentMode'] ?? payment['payment_mode'])?.toString();
+
+      if (mode == null || mode.trim().isEmpty) continue;
+
+      totals[mode] = (totals[mode] ?? 0) +
+          (_toDouble(
+                payment['amount'] ??
+                    payment['amountPaid'] ??
+                    payment['amount_paid'],
+              ) ??
+              0);
+    }
+
+    return {
+      for (final entry in totals.entries) entry.key: _formatAmount(entry.value),
+    };
+  }
+
+  // ============================================================
+  // CUSTOMER NAME / CODE / PHONE
   // ============================================================
 
   String? _customerName() {
@@ -1202,8 +1397,22 @@ class EmiEnrollmentController extends GetxController {
     return customerId.toString();
   }
 
-  String? _schemeName() {
-    return selectedEnrollment.value?.schemeName;
+  /// Customer phone in international format (91XXXXXXXXXX) so the receipt
+  /// opens the customer's WhatsApp chat directly. Null when not available.
+  String? _customerPhone() {
+    final raw = selectedEnrollment.value?.customerPhone;
+
+    if (raw == null) return null;
+
+    final value = raw.trim().replaceAll(RegExp(r'[^0-9+]'), '');
+
+    if (value.isEmpty) return null;
+
+    if (value.startsWith('+91')) return value.substring(1);
+    if (value.startsWith('91') && value.length == 12) return value;
+    if (value.length == 10) return '91$value';
+
+    return value.replaceFirst('+', '');
   }
 
   // ============================================================

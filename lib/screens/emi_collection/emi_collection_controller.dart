@@ -9,7 +9,7 @@ import 'package:sri_murugan_chits/services/repositary/emi_collections/emi_collec
 /// One customer / enrollment with all its pending weeks.
 /// Totals and search text are computed once when the group is created
 /// (not on every build / every keystroke).
-class EmiGroup {
+class   EmiGroup {
   final String key;
   final List<EmiInstallmentModel> items;
   final List<EmiInstallmentModel> pendingItems;
@@ -148,17 +148,32 @@ class EmiCollectionController extends GetxController {
 
   /// Groups of the current tab after applying the search query.
   /// Read this inside an Obx - it observes tab, groups and query.
-  List<EmiGroup> get filteredGroups {
-    final groups = currentGroups;
-    final query = searchQuery.value;
 
-    if (query.isEmpty) return groups;
+/// Groups of the current tab after applying search.
+/// Highest pending balance first, lowest pending balance last.
+List<EmiGroup> get filteredGroups {
+  final groups = currentGroups.toList();
+  final query = searchQuery.value;
 
+  List<EmiGroup> result;
+
+  if (query.isEmpty) {
+    result = groups;
+  } else {
     final tokens =
         query.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
 
-    return groups.where((g) => g.matches(tokens)).toList();
+    result = groups.where((g) => g.matches(tokens)).toList();
   }
+
+  // Sort by total pending balance: highest to lowest.
+  result.sort(
+    (a, b) => b.totalBalance.compareTo(a.totalBalance),
+  );
+
+  return result;
+}
+
 
   // ============================================================
   // LOAD BOTH LISTS IN PARALLEL

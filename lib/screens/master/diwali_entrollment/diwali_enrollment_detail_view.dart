@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:sri_murugan_chits/models/diwali_enrollment/diwali_enrollment_model.dart';
+import 'package:sri_murugan_chits/utils/colors/app_colors.dart';
 import 'package:sri_murugan_chits/utils/global/app_text_style.dart';
+import 'package:sri_murugan_chits/utils/global/payment_receipt_widget.dart';
 import 'diwali_enrollment_controller.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 class DiwaliEnrollmentDetailView extends GetView<DiwaliEnrollmentController> {
   final int enrollmentId;
 
@@ -76,7 +79,7 @@ class DiwaliEnrollmentDetailView extends GetView<DiwaliEnrollmentController> {
               _showBulkPayDialog(context, enrollmentId);
             },
           ),
-                    Obx(() {
+          Obx(() {
             final enrollment = controller.currentEnrollment.value;
 
             if (enrollment == null) {
@@ -361,38 +364,38 @@ class DiwaliEnrollmentDetailView extends GetView<DiwaliEnrollmentController> {
             ),
           ),
           if (week.status != 'Paid') ...[
-  const SizedBox(width: 4),
+            const SizedBox(width: 4),
 
-  // WHATSAPP REMINDER
-  IconButton(
-    tooltip: 'WhatsApp Reminder',
-    visualDensity: VisualDensity.compact,
-    padding: EdgeInsets.zero,
-    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-    icon: const Icon(
-      Icons.chat_rounded,
-      color: Color(0xFF168A48),
-    ),
-    onPressed: () {
-      _showWhatsAppReminder(enrollment, week);
-    },
-  ),
+            // WHATSAPP REMINDER
+            IconButton(
+              tooltip: 'WhatsApp Reminder',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              icon: const Icon(
+                Icons.chat_rounded,
+                color: Color(0xFF168A48),
+              ),
+              onPressed: () {
+                _showWhatsAppReminder(enrollment, week);
+              },
+            ),
 
-  // RECORD PAYMENT
-  IconButton(
-    tooltip: 'Record Payment',
-    visualDensity: VisualDensity.compact,
-    padding: EdgeInsets.zero,
-    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-    icon: const Icon(
-      Icons.payments_outlined,
-      color: Color(0xFF2563EB),
-    ),
-    onPressed: () {
-      _showPayDialog(context, enrollment, week);
-    },
-  ),
-],
+            // RECORD PAYMENT
+            IconButton(
+              tooltip: 'Record Payment',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              icon: const Icon(
+                Icons.payments_outlined,
+                color: Color(0xFF2563EB),
+              ),
+              onPressed: () {
+                _showPayDialog(context, enrollment, week);
+              },
+            ),
+          ],
         ],
       ),
     );
@@ -492,52 +495,53 @@ class DiwaliEnrollmentDetailView extends GetView<DiwaliEnrollmentController> {
     );
   }
 
-
   // ============================================================
-// WHATSAPP REMINDER
-// ============================================================
+  // WHATSAPP REMINDER
+  // ============================================================
 
-void _showWhatsAppReminder(
-  DiwaliEnrollmentModel enrollment,
-  DiwaliEnrollmentWeekModel week,
-) {
-  final phone = _cleanPhoneNumber(enrollment.customerPhone);
+  void _showWhatsAppReminder(
+    DiwaliEnrollmentModel enrollment,
+    DiwaliEnrollmentWeekModel week,
+  ) {
+    final phone = _cleanPhoneNumber(enrollment.customerPhone);
 
-  if (phone.isEmpty) {
-    Get.snackbar(
-      'WhatsApp',
-      'Customer mobile number not available.',
-      snackPosition: SnackPosition.BOTTOM,
-    );
-    return;
-  }
+    if (phone.isEmpty) {
+      Get.snackbar(
+        'WhatsApp',
+        'Customer mobile number not available.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+      return;
+    }
 
-  final dueDate = _formatDate(week.dueDate);
-  final diffDays = _daysFromDue(week.dueDate); // + overdue, 0 today, - upcoming
+    final dueDate = _formatDate(week.dueDate);
+    final diffDays = _daysFromDue(week.dueDate); // + overdue, 0 today, - upcoming
 
-  final amountDue = '₹${week.amountDue.toStringAsFixed(0)}';
-  final amountPaid = '₹${week.amountPaid.toStringAsFixed(0)}';
-  final balance = '₹${week.outstanding.toStringAsFixed(0)}';
+    final amountDue = '₹${week.amountDue.toStringAsFixed(0)}';
+    final amountPaid = '₹${week.amountPaid.toStringAsFixed(0)}';
+    final balance = '₹${week.outstanding.toStringAsFixed(0)}';
 
-  final String intro;
-  final String closing;
-  String overdueLine = '';
+    final String intro;
+    final String closing;
+    String overdueLine = '';
 
-  if (diffDays > 0) {
-    intro =
-        'This is a friendly reminder regarding your pending Diwali Chit payment.';
-    overdueLine =
-        '\n⏰ This payment is overdue by $diffDays day${diffDays > 1 ? 's' : ''}.\n';
-    closing = 'Kindly make the pending payment at your earliest convenience.';
-  } else if (diffDays == 0) {
-    intro = 'This is a friendly reminder that your Diwali Chit payment is due today.';
-    closing = 'Kindly make the payment today.';
-  } else {
-    intro = 'This is a friendly reminder about your upcoming Diwali Chit payment.';
-    closing = 'Kindly make the payment on or before the due date.';
-  }
+    if (diffDays > 0) {
+      intro =
+          'This is a friendly reminder regarding your pending Diwali Chit payment.';
+      overdueLine =
+          '\n⏰ This payment is overdue by $diffDays day${diffDays > 1 ? 's' : ''}.\n';
+      closing = 'Kindly make the pending payment at your earliest convenience.';
+    } else if (diffDays == 0) {
+      intro =
+          'This is a friendly reminder that your Diwali Chit payment is due today.';
+      closing = 'Kindly make the payment today.';
+    } else {
+      intro =
+          'This is a friendly reminder about your upcoming Diwali Chit payment.';
+      closing = 'Kindly make the payment on or before the due date.';
+    }
 
-  final message = '''🙏 Sri Murugan Chit
+    final message = '''🙏 Sri Murugan Chit
 
 Dear ${enrollment.customerName},
 
@@ -558,94 +562,94 @@ Thank you.
 Regards,
 Sri Murugan Chit''';
 
-  Get.dialog(
-    AlertDialog(
-      backgroundColor: Colors.white,
-      title: Text('WhatsApp Reminder', style: AppTextStyle.semiBoldLarge),
-      content: SingleChildScrollView(
-        child: Text(message, style: AppTextStyle.regular),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Get.back(),
-          child: const Text('Cancel'),
+    Get.dialog(
+      AlertDialog(
+        backgroundColor: Colors.white,
+        title: Text('WhatsApp Reminder', style: AppTextStyle.semiBoldLarge),
+        content: SingleChildScrollView(
+          child: Text(message, style: AppTextStyle.regular),
         ),
-        ElevatedButton.icon(
-          onPressed: () async {
-            Get.back();
-            await _openWhatsApp(phone: phone, message: message);
-          },
-          icon: const Icon(Icons.chat, size: 18),
-          label: const Text('Open WhatsApp'),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF168A48),
-            foregroundColor: Colors.white,
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(),
+            child: const Text('Cancel'),
           ),
-        ),
-      ],
-    ),
-  );
-}
-
-Future<void> _openWhatsApp({
-  required String phone,
-  required String message,
-}) async {
-  try {
-    final uri = Uri.parse(
-      'https://wa.me/$phone?text=${Uri.encodeComponent(message)}',
+          ElevatedButton.icon(
+            onPressed: () async {
+              Get.back();
+              await _openWhatsApp(phone: phone, message: message);
+            },
+            icon: const Icon(Icons.chat, size: 18),
+            label: const Text('Open WhatsApp'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF168A48),
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
+      ),
     );
+  }
 
-    final launched = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-    );
+  Future<void> _openWhatsApp({
+    required String phone,
+    required String message,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://wa.me/$phone?text=${Uri.encodeComponent(message)}',
+      );
 
-    if (!launched) {
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!launched) {
+        Get.snackbar(
+          'WhatsApp',
+          'Unable to open WhatsApp.',
+          snackPosition: SnackPosition.BOTTOM,
+        );
+      }
+    } catch (_) {
       Get.snackbar(
         'WhatsApp',
         'Unable to open WhatsApp.',
         snackPosition: SnackPosition.BOTTOM,
       );
     }
-  } catch (_) {
-    Get.snackbar(
-      'WhatsApp',
-      'Unable to open WhatsApp.',
-      snackPosition: SnackPosition.BOTTOM,
-    );
-  }
-}
-
-String _cleanPhoneNumber(String phone) {
-  var value = phone.trim().replaceAll(RegExp(r'[^0-9+]'), '');
-
-  if (value.startsWith('+91')) {
-    value = value.substring(1);
-  } else if (value.length == 10) {
-    value = '91$value';
-  } else if (value.startsWith('91') && value.length == 12) {
-    // already has country code
-  } else {
-    value = value.replaceFirst('+', '');
   }
 
-  return value;
-}
+  String _cleanPhoneNumber(String phone) {
+    var value = phone.trim().replaceAll(RegExp(r'[^0-9+]'), '');
 
-// positive = overdue, 0 = today, negative = upcoming
-int _daysFromDue(String dueDate) {
-  try {
-    final parsed = DateTime.parse(dueDate);
-    final now = DateTime.now();
+    if (value.startsWith('+91')) {
+      value = value.substring(1);
+    } else if (value.length == 10) {
+      value = '91$value';
+    } else if (value.startsWith('91') && value.length == 12) {
+      // already has country code
+    } else {
+      value = value.replaceFirst('+', '');
+    }
 
-    return DateTime(now.year, now.month, now.day)
-        .difference(DateTime(parsed.year, parsed.month, parsed.day))
-        .inDays;
-  } catch (_) {
-    return 0;
+    return value;
   }
-}
+
+  // positive = overdue, 0 = today, negative = upcoming
+  int _daysFromDue(String dueDate) {
+    try {
+      final parsed = DateTime.parse(dueDate);
+      final now = DateTime.now();
+
+      return DateTime(now.year, now.month, now.day)
+          .difference(DateTime(parsed.year, parsed.month, parsed.day))
+          .inDays;
+    } catch (_) {
+      return 0;
+    }
+  }
 
   String _formatDate(String? value) {
     if (value == null || value.isEmpty) {
@@ -654,6 +658,19 @@ int _daysFromDue(String dueDate) {
 
     try {
       return DateFormat('dd MMM yy').format(DateTime.parse(value));
+    } catch (_) {
+      return value;
+    }
+  }
+
+  String _formatDateTime(String? value) {
+    if (value == null || value.isEmpty || value == 'null') {
+      return '-';
+    }
+
+    try {
+      return DateFormat('dd MMM yyyy, hh:mm a')
+          .format(DateTime.parse(value).toLocal());
     } catch (_) {
       return value;
     }
@@ -679,6 +696,148 @@ int _daysFromDue(String dueDate) {
           ),
         ),
       ],
+    );
+  }
+
+  // ============================================================
+  // REAL PAYMENT TIME OF A HISTORY ROW
+  //
+  // created_at (real timestamp) first, then payment_date.
+  // ============================================================
+
+  String? _paymentTimeText(Map<String, dynamic> payment) {
+    final created = payment['created_at']?.toString();
+
+    if (created != null && created.isNotEmpty && created != 'null') {
+      return created;
+    }
+
+    final date = payment['payment_date']?.toString();
+
+    if (date != null && date.isNotEmpty && date != 'null') {
+      return date;
+    }
+
+    return null;
+  }
+
+  // ============================================================
+  // SHOW RECEIPT (image receipt + customer's WhatsApp chat)
+  //
+  // A bulk / split payment is stored as many rows that share ONE
+  // receipt number. All ACTIVE rows with the same receipt number
+  // are combined, so the receipt shows:
+  //   - all weeks
+  //   - total amount
+  //   - Cash / UPI (or any mode) breakdown
+  //   - real payment date + time
+  // ============================================================
+
+  void _showReceipt(Map<String, dynamic> payment) {
+    final enrollment = controller.currentEnrollment.value;
+    final summary = controller.summary.value;
+
+    final receiptNumber = payment['receipt_number']?.toString();
+
+    // ----- all rows of this receipt (Active only) -----
+    final rows = <Map<String, dynamic>>[];
+
+    for (final item in controller.paymentHistory) {
+      final row = Map<String, dynamic>.from(item as Map);
+
+      final sameReceipt =
+          receiptNumber != null &&
+          receiptNumber.isNotEmpty &&
+          row['receipt_number']?.toString() == receiptNumber;
+
+      final active = (row['status']?.toString() ?? 'Active') == 'Active';
+
+      if (sameReceipt && active) {
+        rows.add(row);
+      }
+    }
+
+    if (rows.isEmpty) {
+      rows.add(Map<String, dynamic>.from(payment));
+    }
+
+    // ----- weeks -----
+    final weekNumbers = <int>{};
+
+    for (final row in rows) {
+      final w = int.tryParse(row['week_number']?.toString() ?? '');
+      if (w != null) weekNumbers.add(w);
+    }
+
+    final sortedWeeks = weekNumbers.toList()..sort();
+
+    final weekLabels = sortedWeeks.map((w) => 'Week $w').toList();
+
+    // ----- total + modes -----
+    double total = 0;
+    final modeTotals = <String, double>{};
+
+    for (final row in rows) {
+      final amt = _toDouble(row['amount']);
+      final mode = row['payment_mode']?.toString().trim() ?? '';
+
+      total += amt;
+
+      if (mode.isNotEmpty && mode != 'null') {
+        modeTotals[mode] = (modeTotals[mode] ?? 0) + amt;
+      }
+    }
+
+    // ----- real time (earliest row of this receipt) -----
+    final timeText = _paymentTimeText(rows.first);
+    final realTime = timeText != null ? DateTime.tryParse(timeText) : null;
+
+    final phone = _cleanPhoneNumber(enrollment?.customerPhone ?? '');
+
+    Get.dialog(
+      Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PaymentReceiptWidget(
+                receiptNumber: receiptNumber,
+                customerName: enrollment?.customerName,
+                customerCode: enrollment != null ? '${enrollment.id}' : null,
+                schemeType: 'Diwali',
+                installmentLabel: weekLabels.isNotEmpty
+                    ? weekLabels.join(', ')
+                    : 'Diwali Chit Payment',
+                coveredWeeks: weekLabels.length > 1 ? weekLabels : null,
+                paidAmount: '₹${NumberFormat('#,##0.00').format(total)}',
+                paymentMode: modeTotals.isNotEmpty
+                    ? modeTotals.keys.join(' + ')
+                    : payment['payment_mode']?.toString(),
+                paymentBreakdown: {
+                  for (final e in modeTotals.entries)
+                    e.key: '₹${NumberFormat('#,##0.00').format(e.value)}',
+                },
+                paymentDate: _formatDateTime(timeText),
+                paymentDateTime: realTime,
+                remainingBalance: summary != null
+                    ? '₹${NumberFormat('#,##0.00').format(summary.balance)}'
+                    : null,
+                phoneNumber: phone.isEmpty ? null : phone,
+              ),
+              const SizedBox(height: 10),
+              TextButton(
+                onPressed: Get.back,
+                child: const Text(
+                  'Close',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -929,21 +1088,20 @@ int _daysFromDue(String dueDate) {
                         labelText: 'Payment Mode',
                         border: OutlineInputBorder(),
                       ),
-                      items:
-                          const [
+                      items:  const [
                                 'Cash',
                                 'UPI',
                                 'Bank Transfer',
                                 'Cheque',
                                 'Other',
                               ]
-                              .map(
-                                (mode) => DropdownMenuItem(
-                                  value: mode,
-                                  child: Text(mode),
-                                ),
-                              )
-                              .toList(),
+                          .map(
+                            (mode) => DropdownMenuItem<String>(
+                              value: mode,
+                              child: Text(mode),
+                            ),
+                          )
+                          .toList(),
                       onChanged: (value) {
                         setState(() {
                           selectedMode = value ?? 'Cash';
@@ -993,7 +1151,7 @@ int _daysFromDue(String dueDate) {
                             );
                           },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF2563EB),
+                      backgroundColor: AppColors.primary,
                     ),
                     child: loading
                         ? const SizedBox(
@@ -1004,7 +1162,10 @@ int _daysFromDue(String dueDate) {
                               strokeWidth: 2,
                             ),
                           )
-                        : const Text('Pay'),
+                        : const Text(
+                            'Pay',
+                            style: TextStyle(color: Colors.black),
+                          ),
                   );
                 }),
               ],
@@ -1098,7 +1259,8 @@ int _daysFromDue(String dueDate) {
 
     final mode = payment['payment_mode']?.toString() ?? '-';
 
-    final paymentDate = payment['payment_date']?.toString() ?? '-';
+    // REAL time: created_at first, then payment_date
+    final paymentDate = _formatDateTime(_paymentTimeText(payment));
 
     final groupId = payment['payment_group_id']?.toString();
 
@@ -1236,7 +1398,10 @@ int _daysFromDue(String dueDate) {
               ),
             ],
 
-            if (receiptNumber != null &&
+            // SEND RECEIPT (all weeks / modes of this receipt)
+            // Only for Active payments
+            if (status == 'Active' &&
+                receiptNumber != null &&
                 receiptNumber.isNotEmpty &&
                 receiptNumber != 'null') ...[
               const SizedBox(height: 10),
@@ -1244,10 +1409,16 @@ int _daysFromDue(String dueDate) {
                 alignment: Alignment.centerRight,
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    controller.viewPaymentReceipt(payment);
+                    _showReceipt(payment);
                   },
-                  icon: const Icon(Icons.receipt_long, size: 18),
-                  label: const Text('View Receipt'),
+                  icon: const Icon(Icons.share, size: 18),
+                  label: const Text('Send Receipt'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF168A48),
+                    side: BorderSide(
+                      color: const Color(0xFF168A48).withOpacity(0.55),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -1446,166 +1617,160 @@ int _daysFromDue(String dueDate) {
     reasonController.dispose();
   }
 
- 
-Future<void> _showUpdateEnrollmentChitsDialog(
-  BuildContext context,
-  DiwaliEnrollmentModel enrollment,
-) async {
-  final chitsController = TextEditingController(
-    text: enrollment.currentChits.toString(),
-  );
+  // ============================================================
+  // EDIT ENROLLMENT CHITS
+  // ============================================================
 
-  try {
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: const Text('Edit Enrollment Chits'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Customer: ${enrollment.customerName}'),
-                const SizedBox(height: 6),
-                Text('Current Chits: ${enrollment.currentChits}'),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: chitsController,
-                  autofocus: true,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [
-                    FilteringTextInputFormatter.digitsOnly,
-                  ],
-                  decoration: const InputDecoration(
-                    labelText: 'Correct Chit Count',
-                    hintText: 'Enter correct chits',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'This updates the enrollment quantity and weekly dues.',
-                  style: AppTextStyle.regularSmall.copyWith(
-                    color: Colors.grey.shade600,
-                  ),
-                ),
-              ],
+  Future<void> _showUpdateEnrollmentChitsDialog(
+    BuildContext context,
+    DiwaliEnrollmentModel enrollment,
+  ) async {
+    final chitsController = TextEditingController(
+      text: enrollment.currentChits.toString(),
+    );
+
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(dialogContext).pop();
-              },
-              child: const Text('Cancel'),
+            title: const Text('Edit Enrollment Chits'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Customer: ${enrollment.customerName}'),
+                  const SizedBox(height: 6),
+                  Text('Current Chits: ${enrollment.currentChits}'),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: chitsController,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'Correct Chit Count',
+                      hintText: 'Enter correct chits',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'This updates the enrollment quantity and weekly dues.',
+                    style: AppTextStyle.regularSmall.copyWith(
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ],
+              ),
             ),
-            Obx(() {
-              final loading =
-                  controller.isUpdatingEnrollmentChits.value;
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(dialogContext).pop();
+                },
+                child: const Text('Cancel'),
+              ),
+              Obx(() {
+                final loading = controller.isUpdatingEnrollmentChits.value;
 
-              return ElevatedButton(
-                onPressed: loading
-                    ? null
-                    : () async {
-                        final newChits = int.tryParse(
-                              chitsController.text.trim(),
-                            ) ??
-                            0;
+                return ElevatedButton(
+                  onPressed: loading
+                      ? null
+                      : () async {
+                          final newChits =
+                              int.tryParse(chitsController.text.trim()) ?? 0;
 
-                        if (newChits <= 0) {
-                          Get.snackbar(
-                            'Invalid',
-                            'Enter a valid chit count',
-                            snackPosition: SnackPosition.BOTTOM,
-                          );
-                          return;
-                        }
-
-                        if (newChits == enrollment.currentChits) {
-                          Get.snackbar(
-                            'Info',
-                            'Chit count is unchanged',
-                            snackPosition: SnackPosition.BOTTOM,
-                          );
-                          return;
-                        }
-
-                        final confirmed = await showDialog<bool>(
-                          context: dialogContext,
-                          builder: (confirmContext) {
-                            return AlertDialog(
-                              title: const Text('Confirm Update'),
-                              content: Text(
-                                'Change chits from '
-                                '${enrollment.currentChits} to $newChits?',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () {
-                                    Navigator.of(confirmContext)
-                                        .pop(false);
-                                  },
-                                  child: const Text('Cancel'),
-                                ),
-                                ElevatedButton(
-                                  onPressed: () {
-                                    Navigator.of(confirmContext)
-                                        .pop(true);
-                                  },
-                                  child: const Text('Confirm'),
-                                ),
-                              ],
+                          if (newChits <= 0) {
+                            Get.snackbar(
+                              'Invalid',
+                              'Enter a valid chit count',
+                              snackPosition: SnackPosition.BOTTOM,
                             );
-                          },
-                        );
+                            return;
+                          }
 
-                        if (confirmed != true ||
-                            !dialogContext.mounted) {
-                          return;
-                        }
+                          if (newChits == enrollment.currentChits) {
+                            Get.snackbar(
+                              'Info',
+                              'Chit count is unchanged',
+                              snackPosition: SnackPosition.BOTTOM,
+                            );
+                            return;
+                          }
 
-                        final success =
-                            await controller.updateEnrollmentChits(
-                          enrollmentId: enrollment.id,
-                          chits: newChits,
-                        );
+                          final confirmed = await showDialog<bool>(
+                            context: dialogContext,
+                            builder: (confirmContext) {
+                              return AlertDialog(
+                                title: const Text('Confirm Update'),
+                                content: Text(
+                                  'Change chits from '
+                                  '${enrollment.currentChits} to $newChits?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () {
+                                      Navigator.of(confirmContext).pop(false);
+                                    },
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      Navigator.of(confirmContext).pop(true);
+                                    },
+                                    child: const Text('Confirm'),
+                                  ),
+                                ],
+                              );
+                            },
+                          );
 
-                        if (success && dialogContext.mounted) {
-                          Navigator.of(dialogContext).pop();
-                        }
-                      },
-                child: loading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text('Update'),
-              );
-            }),
-          ],
-        );
-      },
-    );
-  } finally {
-    // Allow the dialog's closing transition to finish
-    // before disposing the TextEditingController.
-    await Future<void>.delayed(
-      const Duration(milliseconds: 300),
-    );
+                          if (confirmed != true || !dialogContext.mounted) {
+                            return;
+                          }
 
-    chitsController.dispose();
+                          final success =
+                              await controller.updateEnrollmentChits(
+                            enrollmentId: enrollment.id,
+                            chits: newChits,
+                          );
+
+                          if (success && dialogContext.mounted) {
+                            Navigator.of(dialogContext).pop();
+                          }
+                        },
+                  child: loading
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Update'),
+                );
+              }),
+            ],
+          );
+        },
+      );
+    } finally {
+      // Allow the dialog's closing transition to finish
+      // before disposing the TextEditingController.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      chitsController.dispose();
+    }
   }
-}
-
 
   // ============================================================
   // DELETE ENROLLMENT
@@ -1655,8 +1820,9 @@ Future<void> _showUpdateEnrollmentChitsDialog(
                 onPressed: loading
                     ? null
                     : () async {
-                        final success = await controller
-                            .deleteEnrollment(enrollment.id);
+                        final success = await controller.deleteEnrollment(
+                          enrollment.id,
+                        );
 
                         if (success && dialogContext.mounted) {
                           Navigator.of(dialogContext).pop(true);

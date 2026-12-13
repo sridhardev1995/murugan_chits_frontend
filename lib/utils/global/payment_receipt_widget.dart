@@ -1,10 +1,9 @@
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,36 +11,54 @@ import 'package:share_plus/share_plus.dart';
 /// ================================================================
 /// PAYMENT RECEIPT WIDGET — CLASSIC TICKET STYLE
 /// ----------------------------------------------------------------
-///   - Cream paper background
-///   - Logo (assets/images/logo.png) at the top, centered
-///   - Monospace-style title + dashed dividers (classic receipt look)
-///   - Receipt number stamped in a bordered box
-///   - Label ........ Value rows with dotted leaders
-///   - "Weeks Covered" chips (bulk payment only)
-///   - Bold "TOTAL PAID" ticket stub
-///   - Torn/zigzag bottom edge like a real paper receipt
-///   - "Share Receipt" button below the card that captures the card
-///     as a PNG (with white margin around it, so WhatsApp's chat
-///     preview crop never cuts the logo) and opens the share sheet.
+///   - Scheme row shows only the TYPE: "EMI" or "Diwali"
+///     (the real scheme name is NOT shown).
+///   - Payment date shows REAL date + time of the payment
+///     when [paymentDateTime] is passed.
+///   - Payment mode wraps properly ("Cash + UPI") and, for split
+///     payments, [paymentBreakdown] shows the amount per mode.
+///   - If [phoneNumber] is given (Android), "Send on WhatsApp" opens
+///     that customer's chat directly with the receipt image attached.
+///     Otherwise / on failure, falls back to the normal share sheet.
 /// ================================================================
 class PaymentReceiptWidget extends StatefulWidget {
   final String? receiptNumber;
   final String? customerName;
   final String? customerCode;
+
+  /// Kept for compatibility. Only used to detect the type when
+  /// [schemeType] is not given. The real name is never printed.
   final String? schemeName;
+
+  /// 'EMI' or 'Diwali'. Printed on the receipt.
+  final String? schemeType;
+
   final String? installmentLabel;
   final String? paidAmount; // already formatted, e.g. "₹5,000.00"
-  final String? paymentMode;
+  final String? paymentMode; // e.g. "Cash", "UPI", "Cash + UPI"
+
+  /// Optional per-mode amounts for split payments,
+  /// e.g. {'Cash': '₹400.00', 'UPI': '₹600.00'}.
+  /// Shown only when it has more than one entry.
+  final Map<String, String>? paymentBreakdown;
+
+  /// Already formatted date text (used when [paymentDateTime] is null).
   final String? paymentDate;
-  final String? remainingBalance; // already formatted, e.g. "₹25,000.00"
+
+  /// REAL payment date + time. Pass DateTime.now() right after the
+  /// payment is saved. Takes priority over [paymentDate].
+  final DateTime? paymentDateTime;
+
+  final String? remainingBalance; // already formatted
   final List<String>? coveredWeeks;
 
-  /// Shown in the share text. Defaults to the shop name.
+  /// Customer phone in international format without '+', e.g. 919876543210.
+  final String? phoneNumber;
+
+  /// Shown in the share text.
   final String companyName;
 
-  /// Path to the logo asset. Defaults to assets/images/logo.png
-  /// (remember to register this path under `flutter: assets:` in
-  /// pubspec.yaml).
+  /// Path to the logo asset.
   final String logoAssetPath;
 
   const PaymentReceiptWidget({
@@ -50,12 +67,16 @@ class PaymentReceiptWidget extends StatefulWidget {
     this.customerName,
     this.customerCode,
     this.schemeName,
+    this.schemeType,
     this.installmentLabel,
     this.paidAmount,
     this.paymentMode,
+    this.paymentBreakdown,
     this.paymentDate,
+    this.paymentDateTime,
     this.remainingBalance,
     this.coveredWeeks,
+    this.phoneNumber,
     this.companyName = 'Sri Murugan Chit',
     this.logoAssetPath = 'assets/images/logo.png',
   });
@@ -65,36 +86,102 @@ class PaymentReceiptWidget extends StatefulWidget {
 }
 
 class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
-  // Key on the RepaintBoundary that wraps ONLY the receipt card
-  // (not the share button) so the shared image is just the receipt.
+  static const MethodChannel _whatsAppChannel =
+      MethodChannel('sri_murugan/whatsapp');
+
   final GlobalKey _receiptKey = GlobalKey();
 
   bool _isSharing = false;
+
+  bool get _hasPhone =>
+      widget.phoneNumber != null && widget.phoneNumber!.trim().isNotEmpty;
 
   // ============================================================
   // COLORS / STYLE
   // ============================================================
 
-  static const _paper = Color(0xFFFFFDF6); // warm receipt-paper white
+  static const _paper = Color(0xFFFFFDF6);
   static const _gold = Color(0xFFF6C244);
   static const _goldDark = Color(0xFFC99A2E);
   static const _black = Color(0xFF1A1A1A);
-  static const _textDark = Color(0xFF1F2937);
-  static const _textGrey = Color(0xFF7C7C7C);
+  static const _textDark = Color(0xFF111827);
+  static const _textGrey = Color(0xFF5F5F5F);
   static const _dashGrey = Color(0xFFBFBFBF);
 
   static const _mono = TextStyle(fontFamily: 'Courier', letterSpacing: 0.2);
+
+  // ============================================================
+  // DISPLAY HELPERS
+  // ============================================================
+
+  /// EMI / Diwali only — never the real scheme name.
+  String get _schemeTypeText {
+    final type = widget.schemeType?.trim();
+    if (type != null && type.isNotEmpty) {
+      return type.toLowerCase().contains('diwali') ? 'Diwali' : 'EMI';
+    }
+
+    final name = widget.schemeName?.toLowerCase() ?? '';
+    return name.contains('diwali') ? 'Diwali' : 'EMI';
+  }
+
+  /// "cash+upi" / "Cash,UPI" -> "Cash + UPI"
+  String? get _paymentModeText {
+    final raw = widget.paymentMode?.trim();
+    if (raw == null || raw.isEmpty) return null;
+
+    final parts = raw
+        .split(RegExp(r'\s*[+,&/]\s*'))
+        .where((e) => e.trim().isNotEmpty)
+        .map((e) {
+      final v = e.trim();
+      return v.toLowerCase() == 'upi'
+          ? 'UPI'
+          : '${v[0].toUpperCase()}${v.substring(1)}';
+    }).toList();
+
+    return parts.join(' + ');
+  }
+
+  /// "Week 1, Week 2, Week 3" -> "3 Weeks" when chips are shown below
+  String? get _installmentText {
+    final weeks = widget.coveredWeeks;
+
+    if (weeks != null && weeks.length > 1) {
+      return '${weeks.length} Weeks';
+    }
+
+    return widget.installmentLabel;
+  }
+
+  /// Real date + time, e.g. 23-09-2026  04:35 PM
+  String? get _paymentDateText {
+    final dt = widget.paymentDateTime;
+
+    if (dt != null) {
+      final local = dt.toLocal();
+      final d = local.day.toString().padLeft(2, '0');
+      final m = local.month.toString().padLeft(2, '0');
+      final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
+      final h = hour12.toString().padLeft(2, '0');
+      final min = local.minute.toString().padLeft(2, '0');
+      final ampm = local.hour >= 12 ? 'PM' : 'AM';
+
+      return '$d-$m-${local.year}  $h:$min $ampm';
+    }
+
+    return widget.paymentDate;
+  }
+
+  // ============================================================
+  // BUILD
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        // FIX 1: solid white background + outer margin INSIDE the
-        // RepaintBoundary. The shared PNG now has breathing room on
-        // all sides, so WhatsApp's preview crop eats the white margin
-        // instead of the logo, and the chat's green wallpaper never
-        // bleeds into the image.
         RepaintBoundary(
           key: _receiptKey,
           child: Container(
@@ -110,15 +197,17 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
   }
 
   // ============================================================
-  // RECEIPT CARD (with torn zigzag bottom edge)
+  // RECEIPT CARD
   // ============================================================
 
   Widget _buildReceiptCard() {
+    final breakdown = widget.paymentBreakdown;
+    final showBreakdown = breakdown != null && breakdown.length > 1;
+
     return ClipPath(
       clipper: _ReceiptEdgeClipper(),
       child: Container(
         decoration: const BoxDecoration(color: _paper),
-        // FIX 2: slightly smaller paddings -> shorter image
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 22),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -130,10 +219,15 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
             _buildReceiptNumberBox(),
             const SizedBox(height: 12),
             _dottedRow('CUSTOMER', widget.customerName),
-            _dottedRow('SCHEME', widget.schemeName),
-            _dottedRow('INSTALLMENT / WEEK', widget.installmentLabel),
-            _dottedRow('PAYMENT MODE', widget.paymentMode),
-            _dottedRow('PAYMENT DATE', widget.paymentDate),
+            _dottedRow('SCHEME', _schemeTypeText),
+            // _dottedRow('INSTALLMENT / WEEK', _installmentText),
+            _dottedRow('PAYMENT MODE', _paymentModeText),
+            if (showBreakdown)
+              ...breakdown.entries.map(
+                (e) => _dottedRow('   ${e.key.toUpperCase()}', e.value,
+                    small: true),
+              ),
+            _dottedRow('PAYMENT DATE', _paymentDateText),
             if (widget.coveredWeeks != null &&
                 widget.coveredWeeks!.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -163,12 +257,10 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
     return Column(
       children: [
         SizedBox(
-          height: 90, // FIX 2: was 130
+          height: 90,
           child: Image.asset(
             widget.logoAssetPath,
             fit: BoxFit.contain,
-            // Falls back to a check-mark badge if the logo asset
-            // is missing so the receipt never breaks in dev/build.
             errorBuilder: (context, error, stackTrace) => Container(
               width: 90,
               height: 56,
@@ -186,7 +278,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
           'PAYMENT RECEIPT',
           style: TextStyle(
             fontSize: 11.5,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
             color: _textGrey,
             letterSpacing: 3,
           ),
@@ -218,7 +310,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
-        border: Border.all(color: _goldDark, width: 1.2),
+        border: Border.all(color: _goldDark, width: 1.4),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Column(
@@ -227,7 +319,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
             'RECEIPT NO.',
             style: TextStyle(
               fontSize: 10.5,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
               letterSpacing: 2,
               color: _textGrey,
             ),
@@ -237,7 +329,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
             widget.receiptNumber ?? '-',
             style: _mono.copyWith(
               fontSize: 19,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w900,
               color: _black,
             ),
           ),
@@ -247,48 +339,83 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
   }
 
   // ============================================================
-  // LABEL ..... VALUE ROW (classic dotted leader)
+  // LABEL ..... VALUE ROW
   // ============================================================
 
-  Widget _dottedRow(String label, String? value) {
+  double _textWidth(String text, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    return painter.width;
+  }
+
+  Widget _dottedRow(String label, String? value, {bool small = false}) {
     final display = (value == null || value.isEmpty) ? '-' : value;
+
+    final labelStyle = _mono.copyWith(
+      fontSize: small ? 11 : 12,
+      fontWeight: FontWeight.w700,
+      color: _textGrey,
+    );
+
+    final valueStyle = _mono.copyWith(
+      fontSize: small ? 12.5 : 13.5,
+      fontWeight: FontWeight.w900,
+      color: _textDark,
+    );
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Text(
-            label,
-            style: _mono.copyWith(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: _textGrey,
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 2, left: 4, right: 4),
-              child: CustomPaint(
-                painter: const _DottedLeaderPainter(color: _dashGrey),
-                size: const Size(double.infinity, 1),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final labelW = _textWidth(label, labelStyle);
+          final valueW = _textWidth(display, valueStyle);
+
+          // label + dots (min 24) + value must fit on ONE line
+          final fits = labelW + valueW + 24 <= constraints.maxWidth;
+
+          // ----- short value: LABEL ......... VALUE -----
+          if (fits) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(label, style: labelStyle),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(
+                      bottom: 2,
+                      left: 4,
+                      right: 4,
+                    ),
+                    child: CustomPaint(
+                      painter: const _DottedLeaderPainter(color: _dashGrey),
+                      size: const Size(double.infinity, 1),
+                    ),
+                  ),
+                ),
+                Text(display, style: valueStyle),
+              ],
+            );
+          }
+
+          // ----- long value: label on top, value below (wraps) -----
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(label, style: labelStyle),
+              const SizedBox(height: 3),
+              Text(
+                display,
+                textAlign: TextAlign.right,
+                softWrap: true,
+                style: valueStyle,
               ),
-            ),
-          ),
-          // maxWidth raised 160 -> 190 so a date like
-          // "25 Oct 2026, 12:00 AM" doesn't wrap onto 2 lines.
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 190),
-            child: Text(
-              display,
-              textAlign: TextAlign.right,
-              style: _mono.copyWith(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: _textDark,
-              ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -305,7 +432,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
           'WEEKS COVERED',
           style: _mono.copyWith(
             fontSize: 10.5,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
             letterSpacing: 2,
             color: _textGrey,
           ),
@@ -329,7 +456,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
                     week,
                     style: _mono.copyWith(
                       fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w900,
                       color: _black,
                     ),
                   ),
@@ -359,7 +486,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
             'TOTAL PAID',
             style: _mono.copyWith(
               fontSize: 10.5,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
               letterSpacing: 2,
               color: Colors.white70,
             ),
@@ -368,8 +495,8 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
           Text(
             widget.paidAmount ?? '₹0.00',
             style: _mono.copyWith(
-              fontSize: 25,
-              fontWeight: FontWeight.w800,
+              fontSize: 26,
+              fontWeight: FontWeight.w900,
               color: _gold,
             ),
           ),
@@ -392,7 +519,7 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
             fontSize: 11.5,
             letterSpacing: 1.5,
             color: _textGrey,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w800,
           ),
         ),
         const SizedBox(height: 6),
@@ -402,8 +529,8 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
           style: _mono.copyWith(
             fontSize: 9.5,
             letterSpacing: 0.4,
-            color: _textGrey.withOpacity(0.75),
-            fontWeight: FontWeight.w500,
+            color: _textGrey.withOpacity(0.85),
+            fontWeight: FontWeight.w600,
           ),
         ),
       ],
@@ -411,10 +538,14 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
   }
 
   // ============================================================
-  // SHARE BUTTON
+  // SHARE / SEND BUTTON
   // ============================================================
 
   Widget _buildShareButton() {
+    final idleLabel = (_hasPhone && Platform.isAndroid)
+        ? 'Send on WhatsApp'
+        : 'Share Receipt';
+
     return SizedBox(
       width: double.infinity,
       child: ElevatedButton.icon(
@@ -429,9 +560,9 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
                 ),
               )
             : const Icon(Icons.share_rounded, size: 20),
-        label: Text(_isSharing ? 'Preparing...' : 'Share Receipt'),
+        label: Text(_isSharing ? 'Preparing...' : idleLabel),
         style: ElevatedButton.styleFrom(
-          backgroundColor: const Color(0xFF25D366), // WhatsApp green
+          backgroundColor: const Color(0xFF25D366),
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(vertical: 13),
           shape: RoundedRectangleBorder(
@@ -447,7 +578,29 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
   }
 
   // ============================================================
-  // CAPTURE + SHARE
+  // DIRECT SEND TO CUSTOMER'S WHATSAPP CHAT (Android)
+  // Returns false silently -> caller falls back to share sheet.
+  // ============================================================
+
+  Future<bool> _sendDirectToWhatsApp(String filePath) async {
+    if (!Platform.isAndroid) return false;
+    if (!_hasPhone) return false;
+
+    try {
+      final result = await _whatsAppChannel.invokeMethod<bool>('sendImage', {
+        'phone': widget.phoneNumber!.trim(),
+        'path': filePath,
+        'text': widget.companyName,
+      });
+
+      return result ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ============================================================
+  // CAPTURE + SEND
   // ============================================================
 
   Future<void> _shareReceipt() async {
@@ -456,7 +609,6 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
     });
 
     try {
-      // 1. Locate the RepaintBoundary that wraps the receipt card.
       final boundary = _receiptKey.currentContext?.findRenderObject()
           as RenderRepaintBoundary?;
 
@@ -464,8 +616,6 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
         throw Exception('Could not capture receipt');
       }
 
-      // 2. Render it to an image. pixelRatio 3.0 keeps text crisp
-      //    when viewed full-screen in WhatsApp etc.
       final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
 
       final ByteData? byteData =
@@ -477,7 +627,6 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
 
       final Uint8List pngBytes = byteData.buffer.asUint8List();
 
-      // 3. Save to a temp file — share_plus needs a real file path.
       final tempDir = await getTemporaryDirectory();
 
       final fileName =
@@ -487,7 +636,11 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
 
       await file.writeAsBytes(pngBytes);
 
-      // 4. Open the native share sheet (WhatsApp, etc. show up here).
+      // 1. Try: open the customer's WhatsApp chat directly (Android)
+      final sent = await _sendDirectToWhatsApp(file.path);
+      if (sent) return;
+
+      // 2. Fallback: normal share sheet
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'image/png')],
@@ -511,10 +664,9 @@ class _PaymentReceiptWidgetState extends State<PaymentReceiptWidget> {
 }
 
 /// ================================================================
-/// PAINTERS / CLIPPERS FOR THE CLASSIC PAPER-RECEIPT LOOK
+/// PAINTERS / CLIPPERS
 /// ================================================================
 
-/// Horizontal dashed divider line.
 class _DashedLinePainter extends CustomPainter {
   final Color color;
   const _DashedLinePainter({required this.color});
@@ -537,8 +689,6 @@ class _DashedLinePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Fine dotted leader used between a label and its value
-/// (e.g. "CUSTOMER ..................... Ramesh Kumar").
 class _DottedLeaderPainter extends CustomPainter {
   final Color color;
   const _DottedLeaderPainter({required this.color});
@@ -561,8 +711,6 @@ class _DottedLeaderPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-/// Clips the bottom edge of the receipt into a torn zigzag,
-/// like a real paper ticket. Top/side edges stay straight.
 class _ReceiptEdgeClipper extends CustomClipper<Path> {
   static const double _zigzagHeight = 9;
   static const double _zigzagWidth = 16;
@@ -574,7 +722,6 @@ class _ReceiptEdgeClipper extends CustomClipper<Path> {
     path.lineTo(size.width, 0);
     path.lineTo(size.width, size.height - _zigzagHeight);
 
-    // Zigzag along the bottom, right to left.
     double x = size.width;
     bool up = true;
     while (x > 0) {
